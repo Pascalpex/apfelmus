@@ -1,4 +1,4 @@
-/* Controller (laptop): reads the temperature of the I2C sensor on the target over IEEE 1722. */
+/* Controller (laptop): runs ACF_I2C demos (FRAM, BH1750) on the target over IEEE 1722. */
 #include <netdb.h>
 #include <stdio.h>
 #include <string.h>
