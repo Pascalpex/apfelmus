@@ -1,12 +1,13 @@
 /*
- * Manual on-target tests for the ACF_I2C listener.
+ * Manual on-target tests for the previous ACF_I2C listener.
  *
- * A real MB85RC256V FRAM (0x50) and BH1750 (0x23) are needed on the I2C bus and print
- * PASS/FAIL via printk. This file is currently not part of the build and none of the 
- * test functions is called.
+ * They need a real MB85RC256V FRAM (0x50) and BH1750 (0x23) on the I2C bus and print
+ * PASS/FAIL via printk. They were written for i2c_listener_process(), which no longer
+ * exists since the listener was made device independent, so this file does not build
+ * with the current code. It is not part of the build.
  *
- * The host unit tests in test/ use cmocka instead. These tests are meant to be moved
- * there once the listener only talks to the bus through i2c_transfer().
+ * Host unit tests live in test/ (cmocka). Whether these tests are rewritten there or
+ * removed is still open.
  */
 
 #include <zephyr/sys/printk.h>
