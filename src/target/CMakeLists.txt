@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20.0)
 # Default network setup is DHCP (see prj.conf).
 
 # I2C backend:
-#   west build -b nucleo_f429zi
+#   west build -b nucleo_f439zi
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(i2c1722_target)
