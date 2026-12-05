@@ -847,21 +847,25 @@ The listener unit tests verify the implementation of `i2c_listener_execute()` in
 
 The purpose of these tests is to check whether the target correctly interprets the ACF-I²C command messages and executes the corresponding I²C operations.
 
-The host-side test uses fake Zephyr I²C functions, so it can verify bus calls and responses without physical hardware.
+The host-side test replaces the Zephyr I²C functions with test doubles. These doubles record the number of bus calls, the I²C address, transfer lengths and write data. Read operations return predictable bytes, and configurable return values allow bus failures to be simulated. This lets the tests check both the listener's responses and whether it called the correct I²C operation without requiring physical hardware.
 
-The seven implemented test cases are:
+The 11 test cases cover successful transactions, failure handling and buffer limits:
 
 | Test case | Description | Expected result |
 |---|---|---|
-| Write transaction | Send CR1, CR3 and CR4 messages. | The expected write call and ACK/STOP responses are generated. |
-| Read transaction | Send a read request ending with CR7. | The requested bytes are returned in TR3 responses. |
-| Combined write/read | Send a write phase followed by CR5 and read commands. | The combined operation is called and read bytes are returned in TR3 responses. |
-| Write failure | Simulate a failed I²C write. | The listener does not return a STOP-success response. |
-| Read failure | Simulate a failed I²C read. | The listener returns no read-data response and does not retry later bytes. |
-| Combined-transfer failure | Simulate a failed combined I²C operation. | The listener returns no read-data response. |
-| Incomplete read sequence | Omit CR7 from a read request. | The request is rejected without calling the I²C bus. |
+| Successful write | Send CR1, data bytes in CR3 messages, then CR4. | The listener calls `i2c_write()` once with the expected address and data, and returns ACK and STOP responses. |
+| Successful read | Send a read address in CR1 followed by CR6 and CR7. | The listener calls `i2c_read()` once and returns the simulated bytes in TR3 responses. |
+| Successful combined write/read | Send a write phase, then CR5 and read commands. | The listener calls `i2c_write_read()` once and returns the simulated read bytes in TR3 responses. |
+| Write failure | Simulate a failed `i2c_write()` call. | The listener stops processing and does not return a STOP-success response. |
+| Read failure | Simulate a failed `i2c_read()` call. | The listener returns no read-data responses and does not attempt later read bytes. |
+| Combined-transfer failure | Simulate a failed `i2c_write_read()` call. | The listener returns no read-data responses. |
+| Incomplete read sequence | Omit the final CR7 from a read request. | The listener rejects the sequence without calling the I²C bus. |
+| Maximum-length write | Send exactly 256 write bytes. | The write is accepted and all bytes are passed to `i2c_write()`. |
+| Over-capacity write | Send 257 write bytes. | The listener stops before calling the I²C bus. |
+| Maximum-length read | Request exactly 64 read bytes. | The read is accepted and all bytes are returned. |
+| Over-capacity read | Request 65 read bytes. | The listener rejects the read without calling the I²C bus. |
 
-These tests verify listener behavior independently from the physical I²C hardware.
+For successful requests, the tests also verify that response messages preserve the transaction number and I²C bus ID from the request. The listener reports how many responses were created; failure cases check that processing stops at the failed or invalid operation. Together, these checks verify command interpretation, response construction, bus-call selection, error handling and the 256-byte write / 64-byte read limits independently from physical I²C hardware.
 
 ### 7.4 Hardware Integration Tests
 
