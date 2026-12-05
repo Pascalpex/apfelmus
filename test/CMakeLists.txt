@@ -47,6 +47,20 @@ add_custom_target(unittests)
 include(CTest)
 find_package(cmocka 1.1.0 QUIET)
 
+add_executable(test_i2c1722
+    test_i2c1722.c
+    ../src/common/i2c1722.c
+)
+target_include_directories(test_i2c1722 PRIVATE
+    ../Open1722/include
+    ../src/common
+)
+
+# Register the test with CTest
+add_test(NAME test_i2c1722 COMMAND test_i2c1722)
+# Convenience target to build all unit tests
+add_dependencies(unittests test_i2c1722)
+
 if (NOT cmocka_FOUND)
   message(STATUS "cmocka not found, tests will not be built")
   return()
