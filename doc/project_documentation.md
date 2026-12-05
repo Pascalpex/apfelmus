@@ -1,5 +1,59 @@
 # I²C Communication over IEEE 1722 using UDP
 
+## Table of contents  
+**1. Introduction**
+- 1.1 Motivation
+- 1.2 Project objectives
+- 1.3 Scope and limitations
+
+**2. System Overview and Architecture**
+- 2.1 Overall system architecture
+- 2.2 Controller and target responsibilities
+- 2.3 Communication flow
+- 2.4 Hardware components and connections
+
+**3. Communication Protocols**
+- 3.1 I²C
+- 3.2 IEEE 1722 / AVTP
+- 3.3 NTSCF
+- 3.4 ACF-I²C
+- 3.5 UDP
+- 3.6 Packet structure and examples  
+
+**4. Software Design and Implementation**
+- 4.1 Development environment
+- 4.2 Project structure
+- 4.3 Shared communication module (common)
+- 4.4 PC controller (controller)
+- 4.5 STM32 target (target)
+- 4.6 Peripheral drivers
+- 4.7 Error handling  
+
+**5. Hardware Setup and Configuration**
+- 5.1 STM32 NUCLEO-F439ZI
+- 5.2 Network configuration
+- 5.3 I²C bus configuration
+- 5.4 Connected peripherals and addresses  
+
+**6. Building and Running the Project**
+- 6.1 Prerequisites and installation
+- 6.2 Building the STM32 firmware
+- 6.3 Flashing the target
+- 6.4 Building the PC controller
+- 6.5 Running a communication example  
+
+**7. Testing and Results**
+- 7.1 Test strategy
+- 7.2 Codec unit tests
+- 7.3 Listener unit tests
+- 7.4 Hardware integration tests
+- 7.5 Test results and observations
+  
+**8. Limitations and Future Improvements**
+- 8.1 Current limitations
+- 8.2 Possible improvements  
+**9. Conclusion**
+
 ## 1. Introduction
 
 ### 1.1 Motivation
@@ -291,7 +345,7 @@ In addition, the file defines the enumeration Avtp_I2CException_t, which contain
 
 Defining these values in a separate header ensures that the controller and target use identical numerical values when constructing and processing ACF-I²C messages.
 
-### Shared Interface and Configuration
+### Shared Interface and Configuration (/common)
 
 The file **i2c1722.h** provides the public interface of the shared communication implementation.
 
@@ -350,6 +404,209 @@ Next, the received NTSCF header is validated and its Stream ID is compared with 
 The function then determines the beginning and length of the ACF payload. Each ACF-I²C message is validated individually and copied into the provided output array.
 
 If the packet is invalid, the Stream ID does not match or the output array does not provide sufficient space, the function returns -1. Otherwise, it returns the number of successfully extracted ACF-I²C messages.
+
+
+## Controller Software (/controller)
+
+### Overview
+
+The controller is implemented as a modular software application running on the PC. Its purpose is to communicate with I²C peripherals connected to the STM32 target board remotely.
+
+The communication is based on IEEE 1722 ACF-I²C messages encapsulated in UDP packets. The controller sends I²C requests to the STM32 target, which executes the corresponding I²C transactions and returns the responses.
+
+The controller software is divided into two main layers:
+
+1. **Remote I²C communication layer**
+2. **Peripheral driver layer**
+
+### Remote I²C Communication Layer
+
+The remote I²C communication layer provides the interface between the PC application and the STM32 target.
+
+It is responsible for:
+
+- Creating ACF-I²C messages for read, write and combined write/read transactions.
+- Encoding I²C messages into IEEE 1722 NTSCF frames.
+- Encapsulating the frames in UDP packets.
+- Sending requests to the STM32 target.
+- Receiving and decoding response packets.
+- Matching responses to their corresponding transactions.
+- Handling communication and protocol errors.
+
+The communication functionality is implemented in the shared I²C 1722 module (`i2c1722.c` and `i2c1722.h`).
+
+The module provides the following main API functions:
+
+| Function | Description |
+|---|---|
+| `i2c1722_write()` | Sends data to a remote I²C peripheral. |
+| `i2c1722_read()` | Reads data from a remote I²C peripheral. |
+| `i2c1722_write_read()` | Performs a combined write/read transaction. |
+
+The communication layer uses a link interface (`struct i2c1722_link`) to abstract the underlying transport mechanism. This allows the I²C transaction handling to be separated from the UDP socket implementation.
+
+### Peripheral Driver Layer
+
+The peripheral driver layer contains individual drivers for the I²C devices used in the project.
+
+Each peripheral has its own C source file (`.c`) and corresponding header file (`.h`). The drivers use the remote I²C API instead of accessing the physical I²C bus directly.
+
+The following peripherals are supported:
+
+| Peripheral  | Description                          | Main functionality                                                                 |
+|-------------|--------------------------------------|------------------------------------------------------------------------------------|
+| **BH1750**  | Digital ambient light sensor         | Measures ambient light intensity and provides raw measurement data.                |
+| **FRAM**    | Ferroelectric RAM                    | Provides non-volatile data storage with read and write operations.                 |
+| **Display** | I²C display module                   | Provides an interface for displaying information and measurement results.          |
+| **OLED**    | Organic Light-Emitting Diode display | Displays text and graphical information.                                           |
+| **MPU6050** | 6-axis motion tracking sensor        | Measures acceleration and angular velocity using its accelerometer and gyroscope. |
+
+Each driver implements the device-specific commands and data interpretation while relying on the shared remote I²C communication layer.
+
+**Error Handling**
+
+The controller checks the return values of the remote I²C API functions. If a write or read operation fails, the corresponding peripheral driver returns an error to the calling application.
+
+This separates peripheral-specific error handling from the underlying communication implementation.
+
+# STM32 Target Implementation (/target)
+
+## Overview
+
+The `target/` directory contains the software implementation running on the STM32 NUCLEO-F439ZI development board. Its main purpose is to receive remote I²C requests from the PC-based controller over Ethernet using IEEE 1722 ACF-I²C encapsulated in UDP packets.
+
+The target acts as a bridge between the network-based communication and the physical I²C bus. It receives and decodes incoming ACF-I²C messages, executes the requested bus operations using the STM32 I²C peripheral, and sends the corresponding responses back to the controller.
+
+The target does not implement device-specific peripheral functionality. Knowledge about individual peripherals, such as the BH1750 sensor, FRAM, MPU6050 and displays, remains on the controller side.
+
+## Software Components
+
+The target implementation consists of the following main components:
+
+| Component | Responsibility |
+|---|---|
+| `main.c` | Main application entry point. Initializes the UDP listener, receives incoming packets, coordinates message decoding and I²C execution, and sends responses. |
+| `i2c_listener.c` | Processes decoded ACF-I²C messages and executes the corresponding operations on the physical I²C bus. |
+| `i2c_listener.h` | Defines the interface for the I²C listener functionality. |
+
+The implementation uses Zephyr RTOS for hardware access, networking and logging.
+
+## UDP Communication
+
+The target uses a UDP socket to receive requests from the PC controller.
+
+During initialization, the application:
+- Creates an IPv4 UDP socket.
+- Binds the socket to the configured UDP port (`I2C1722_UDP_PORT`).
+- Listens for incoming packets from the network.
+
+The target uses `recvfrom()` to receive incoming packets. This function also provides the sender's IP address and port, which are used later to send the response to the original requester.
+
+UDP is used as the transport protocol for the IEEE 1722 packets. The target does not establish a TCP connection or perform a connection handshake.
+
+## Processing Incoming ACF-I²C Messages
+
+After receiving a UDP packet, the target processes it in several steps.
+
+### Packet Decoding
+
+The received packet is passed to `avtp_to_i2c()` from the shared codec implementation.
+
+The decoder:
+- Removes the UDP encapsulation header.
+- Validates the IEEE 1722 NTSCF frame.
+- Checks the expected controller stream ID.
+- Extracts the ACF-I²C messages.
+- Retrieves the sequence number.
+
+Invalid packets are rejected and are not passed to the I²C listener.
+
+### I²C Bus Execution
+
+The decoded messages are passed to:
+
+`i2c_listener_execute()`
+
+This function interprets the ACF-I²C bus primitives and executes the corresponding operations on the configured physical I²C bus.
+
+The listener uses the Zephyr I²C driver interface to access the bus.
+
+Depending on the received commands, operations can include:
+- Addressing an I²C peripheral.
+- Writing data to a peripheral.
+- Reading data from a peripheral.
+- Executing combined write and read transactions.
+- Handling transaction termination and reporting operation results.
+
+The listener generates response ACF-I²C messages describing the execution results.
+
+### Response Encoding
+
+The response messages are passed to `i2c_to_avtp()`.
+
+The encoder:
+- Creates a new IEEE 1722 NTSCF frame.
+- Adds the UDP encapsulation header.
+- Inserts the response ACF-I²C messages.
+- Assigns the target stream ID.
+- Sets the outgoing sequence number.
+
+### Response Transmission
+
+The encoded response is sent back to the original requester using `sendto()`.
+
+The destination address and port are obtained from the incoming UDP packet.
+
+This completes one request-response cycle. The target then continues waiting for further requests.
+
+## Communication Flow
+
+The complete processing sequence is:
+
+1. Initialize the UDP listener socket.
+2. Wait for an incoming UDP packet from the controller.
+3. Receive the packet and identify its sender.
+4. Decode the IEEE 1722 NTSCF frame using `avtp_to_i2c()`.
+5. Extract the ACF-I²C messages.
+6. Execute the requested operations on the physical I²C bus using `i2c_listener_execute()`.
+7. Encode the generated response messages using `i2c_to_avtp()`.
+8. Send the response packet back to the controller.
+9. Return to the receive loop.
+
+## Hardware Configuration
+
+The physical I²C controller is obtained through the Zephyr device tree:
+
+`DEVICE_DT_GET(DT_ALIAS(i2c1722_bus))`
+
+The `i2c1722_bus` alias identifies the I²C interface used for executing remote requests.
+
+The target implementation therefore depends on the corresponding Zephyr device-tree configuration and the availability of the selected I²C peripheral.
+
+## Error Handling and Logging
+
+The target uses Zephyr logging to report application events and communication errors.
+
+The implementation handles several error conditions:
+- UDP socket creation failure.
+- UDP socket binding failure.
+- Failure to receive a UDP packet.
+- Invalid or malformed IEEE 1722 packets.
+- Failure to encode or send a response.
+
+Informational log messages include the received frame sequence number, sender IP address, number of decoded ACF-I²C messages and response transmission status.
+
+## Responsibility of the Target
+
+The target is responsible for:
+- Receiving IEEE 1722 ACF-I²C packets over UDP.
+- Validating and decoding incoming packets.
+- Executing the requested I²C bus operations.
+- Generating ACF-I²C response messages.
+- Encoding and transmitting responses to the controller.
+
+Device-specific functionality is implemented on the controller side. The target therefore provides a generic remote I²C execution interface for different I²C peripherals connected to the STM32.
+
 
 | File | Responsibility |
 |---|---|
