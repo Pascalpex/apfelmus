@@ -17,6 +17,8 @@
 #define TEST_TXN 7
 #define TEST_BUS_ID 3
 #define TEST_I2C_ADDR 0x50
+#define TEST_WRITE_CAPACITY 256
+#define TEST_READ_CAPACITY 64
 
 /* Records the simulated bus calls and supplies predictable read bytes. */
 struct i2c_mock_state {
@@ -26,8 +28,8 @@ struct i2c_mock_state {
     uint16_t address;
     uint32_t write_length;
     uint32_t read_length;
-    uint8_t write_data[4];
-    uint8_t read_data[2];
+    uint8_t write_data[TEST_WRITE_CAPACITY];
+    uint8_t read_data[TEST_READ_CAPACITY];
     int write_result;
     int read_result;
     int write_read_result;
@@ -87,6 +89,9 @@ static int reset_mock(void **state)
 {
     (void)state;
     memset(&mock, 0, sizeof(mock));
+    for (size_t i = 0; i < sizeof(mock.read_data); i++) {
+        mock.read_data[i] = (uint8_t)i;
+    }
     mock.read_data[0] = 0xA5;
     mock.read_data[1] = 0x5A;
     return 0;
@@ -255,6 +260,91 @@ static void test_incomplete_read_sequence_skips_bus(void **state)
     assert_int_equal(mock.read_calls, 0);
 }
 
+/* A write exactly at the listener's buffer limit must complete successfully. */
+static void test_maximum_write_length_is_accepted(void **state)
+{
+    (void)state;
+    Avtp_I2C_t requests[TEST_WRITE_CAPACITY + 2];
+    Avtp_I2C_t responses[TEST_WRITE_CAPACITY + 2];
+
+    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
+    for (size_t i = 0; i < TEST_WRITE_CAPACITY; i++) {
+        create_request(&requests[i + 1], AVTP_I2C_CODE_CR3, (uint8_t)i);
+    }
+    create_request(&requests[TEST_WRITE_CAPACITY + 1], AVTP_I2C_CODE_CR4, 0);
+
+    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
+                                          TEST_WRITE_CAPACITY + 2),
+                     TEST_WRITE_CAPACITY + 2);
+    assert_int_equal(mock.write_calls, 1);
+    assert_int_equal(mock.write_length, TEST_WRITE_CAPACITY);
+    assert_int_equal(mock.write_data[0], 0);
+    assert_int_equal(mock.write_data[TEST_WRITE_CAPACITY - 1],
+                     (TEST_WRITE_CAPACITY - 1) & 0xFF);
+}
+
+/* A write one byte over capacity must stop before calling the I2C bus. */
+static void test_write_over_capacity_stops_before_bus(void **state)
+{
+    (void)state;
+    Avtp_I2C_t requests[TEST_WRITE_CAPACITY + 3];
+    Avtp_I2C_t responses[TEST_WRITE_CAPACITY + 3];
+
+    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
+    for (size_t i = 0; i < TEST_WRITE_CAPACITY + 1; i++) {
+        create_request(&requests[i + 1], AVTP_I2C_CODE_CR3, (uint8_t)i);
+    }
+    create_request(&requests[TEST_WRITE_CAPACITY + 2], AVTP_I2C_CODE_CR4, 0);
+
+    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
+                                          TEST_WRITE_CAPACITY + 3),
+                     TEST_WRITE_CAPACITY + 1);
+    assert_int_equal(mock.write_calls, 0);
+}
+
+/* A read exactly at the listener's buffer limit must return every byte. */
+static void test_maximum_read_length_is_accepted(void **state)
+{
+    (void)state;
+    Avtp_I2C_t requests[TEST_READ_CAPACITY + 1];
+    Avtp_I2C_t responses[TEST_READ_CAPACITY + 1];
+
+    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
+    for (size_t i = 0; i < TEST_READ_CAPACITY - 1; i++) {
+        create_request(&requests[i + 1], AVTP_I2C_CODE_CR6, 0);
+    }
+    create_request(&requests[TEST_READ_CAPACITY], AVTP_I2C_CODE_CR7, 0);
+
+    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
+                                          TEST_READ_CAPACITY + 1),
+                     TEST_READ_CAPACITY + 1);
+    assert_int_equal(mock.read_calls, 1);
+    assert_int_equal(mock.read_length, TEST_READ_CAPACITY);
+    assert_int_equal(Avtp_I2C_GetI2CData(&responses[1]), 0xA5);
+    assert_int_equal(Avtp_I2C_GetI2CData(&responses[2]), 0x5A);
+    assert_int_equal(Avtp_I2C_GetI2CData(&responses[TEST_READ_CAPACITY]),
+                     TEST_READ_CAPACITY - 1);
+}
+
+/* A read one byte over capacity must be rejected without a bus access. */
+static void test_read_over_capacity_skips_bus(void **state)
+{
+    (void)state;
+    Avtp_I2C_t requests[TEST_READ_CAPACITY + 2];
+    Avtp_I2C_t responses[TEST_READ_CAPACITY + 2];
+
+    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
+    for (size_t i = 0; i < TEST_READ_CAPACITY; i++) {
+        create_request(&requests[i + 1], AVTP_I2C_CODE_CR6, 0);
+    }
+    create_request(&requests[TEST_READ_CAPACITY + 1], AVTP_I2C_CODE_CR7, 0);
+
+    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
+                                          TEST_READ_CAPACITY + 2),
+                     1);
+    assert_int_equal(mock.read_calls, 0);
+}
+
 int main(void)
 {
     /* Reset the fake bus before each case and report CMocka's result. */
@@ -266,6 +356,10 @@ int main(void)
         cmocka_unit_test_setup(test_read_failure_does_not_return_data, reset_mock),
         cmocka_unit_test_setup(test_write_read_failure_does_not_return_data, reset_mock),
         cmocka_unit_test_setup(test_incomplete_read_sequence_skips_bus, reset_mock),
+        cmocka_unit_test_setup(test_maximum_write_length_is_accepted, reset_mock),
+        cmocka_unit_test_setup(test_write_over_capacity_stops_before_bus, reset_mock),
+        cmocka_unit_test_setup(test_maximum_read_length_is_accepted, reset_mock),
+        cmocka_unit_test_setup(test_read_over_capacity_skips_bus, reset_mock),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
