@@ -99,3 +99,22 @@ target_include_directories(i2c1722 PUBLIC ../Open1722/include ../src/common)
 # Create dual tests for all modules
 add_dual_test(test_i2c_codes test_i2c_codes.c)
 add_dual_test(test_i2c1722 test_i2c1722.c i2c1722)
+
+# Test the target-side listener on the host with fake Zephyr I2C functions.
+add_executable(test_i2c_listener
+    test_i2c_listener.c
+    ../src/target/src/i2c_listener.c
+)
+target_include_directories(test_i2c_listener BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/fakes
+)
+target_include_directories(test_i2c_listener PRIVATE
+    ../Open1722/include
+    ../src/common
+    ../src/target/src
+)
+target_link_libraries(test_i2c_listener PRIVATE cmocka)
+target_compile_options(test_i2c_listener PRIVATE -coverage)
+target_link_options(test_i2c_listener PRIVATE -coverage)
+add_test(NAME test_i2c_listener COMMAND test_i2c_listener)
+add_dependencies(unittests test_i2c_listener)
