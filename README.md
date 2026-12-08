@@ -98,7 +98,7 @@ Our first planned setup corresponds to arrangement (b): the laptop is the Contro
 
 ## Getting Started
 
-> **TODO:** Build and run instructions will be added once the first version of the code is available.
+Setup for Windows and Linux: [doc/SETUP.md](doc/SETUP.md). Usage: [src/README.md](src/README.md).
 
 ---
 
