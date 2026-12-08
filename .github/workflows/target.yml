@@ -40,6 +40,36 @@ jobs:
               path: app
           EOF
 
+      - name: Cache Zephyr SDK & Python dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/toolchains
+            ~/.cache/pip
+          key: ${{ runner.os }}-zephyr-sdk-${{ hashFiles('.github/workflows/target.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-zephyr-sdk-
+
+      - name: Cache West modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            zephyr
+            modules
+            tools
+            bootloader
+          key: ${{ runner.os }}-west-${{ hashFiles('app/west.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-west-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ${{ runner.os }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
       - name: Set up Zephyr environment & SDK
         uses: zephyrproject-rtos/action-zephyr-setup@v1
         with:
