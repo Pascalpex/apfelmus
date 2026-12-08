@@ -9,11 +9,12 @@
 /**
  * Executes a list of ACF_I2C requests on the I2C bus (device independent).
  * The bus ID is copied into the responses; everything runs on i2c_dev.
- * Assumes correct requests and a working bus (no error handling yet).
- * Responses are packed densely into responses (one per request).
+ * Stops processing on an invalid request or I2C operation failure. Failed
+ * operations do not currently produce an explicit protocol error response.
+ * Successful responses are packed densely into responses.
  * The transaction state is kept between calls, so a transaction may span lists.
  *
- * @return Number of response messages.
+ * @return Number of response messages generated before processing stopped.
  */
 size_t i2c_listener_execute(
     const struct device *i2c_dev,
