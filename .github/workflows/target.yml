@@ -20,16 +20,31 @@ jobs:
           path: app
           submodules: recursive
 
+      - name: Generate west.yml manifest
+        run: |
+          cat << 'EOF' > app/west.yml
+          manifest:
+            remotes:
+              - name: zephyrproject-rtos
+                url-base: https://github.com/zephyrproject-rtos
+            projects:
+              - name: zephyr
+                remote: zephyrproject-rtos
+                revision: v4.4.0
+                import:
+                  name-allowlist:
+                    - cmsis
+                    - cmsis_6
+                    - hal_stm32
+            self:
+              path: app
+          EOF
+
       - name: Set up Zephyr environment & SDK
         uses: zephyrproject-rtos/action-zephyr-setup@v1
         with:
+          app-path: app
           toolchains: arm-zephyr-eabi
-
-      - name: Initialize & update West workspace
-        run: |
-          west init -l app
-          west update --narrow -o=--depth=1
-          west zephyr-export
 
       - name: Build firmware with West
         run: |
