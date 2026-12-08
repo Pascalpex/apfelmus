@@ -96,6 +96,11 @@ endfunction()
 add_library(i2c1722 STATIC ../src/common/i2c1722.c)
 target_include_directories(i2c1722 PUBLIC ../Open1722/include ../src/common)
 
+# Listener from src/target, built against the fake Zephyr headers in fakes/
+add_library(i2c_listener STATIC ../src/target/src/i2c_listener.c)
+target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../Open1722/include
+                           ../src/common)
+
 # Create dual tests for all modules
 add_dual_test(test_i2c_codes test_i2c_codes.c)
 add_dual_test(test_i2c1722 test_i2c1722.c i2c1722)

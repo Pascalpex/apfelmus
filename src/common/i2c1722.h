@@ -25,6 +25,10 @@ extern "C" {
 #define I2C1722_CONTROLLER_STREAM_ID 0xAABBCCDDEEFF0010ULL // controller talks on this
 #define I2C1722_TARGET_STREAM_ID 0xAABBCCDDEEFF0011ULL     // target talks on this
 
+/* Project specific exception codes, from the user defined range 0x4-0x7 (IEEE 1722-2025, Table 29) */
+#define I2C1722_EXC_UNSUPPORTED (AVTP_I2C_EXC_USER_FIRST + 0) /* CR2, CR8 or reserved i2c_code */
+#define I2C1722_EXC_NO_BUFFER   (AVTP_I2C_EXC_USER_FIRST + 1) /* listener buffer limit exceeded */
+
 /* Max. ACF_I2C messages per frame (64 * 16 B = 1 KB, below the Ethernet MTU) */
 #define I2C1722_MAX_MSGS 64
 

@@ -2,11 +2,15 @@
 #include "i2c1722.h"
 
 #include <zephyr/drivers/i2c.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <string.h>
 
 #define WRITE_BUF_SIZE 256
 #define READ_BUF_SIZE  64
+
+/* The target has a single I2C bus, requests for other bus IDs are rejected */
+#define LISTENER_BUS_ID 0
 
 /**
  * @brief Stores the state and data of an ongoing I2C transaction.
@@ -16,6 +20,7 @@
  * whole I2C transaction in one call.
  */
 typedef struct {
+    bool active;            /* between CR1 and the end of the transaction */
     uint8_t address;
     bool read;              /* read phase: CR1 with R bit, or after CR5 */
 
@@ -32,12 +37,34 @@ static i2c_transaction_t current_transaction;
 
 /* Creates the response: copies transaction number, event and bus ID from the request. */
 static void create_response(const Avtp_I2C_t *request, Avtp_I2C_t *response,
-                            uint8_t response_code, uint8_t response_data)
+                            uint8_t response_code, uint8_t exception_code, uint8_t response_data)
 {
     Avtp_I2C_CreateAcfMessage(response, response_code, false,
                               Avtp_I2C_GetTransactionNum(request), Avtp_I2C_GetEvt(request),
-                              AVTP_I2C_EXC_NONE, response_data);
+                              exception_code, response_data);
     Avtp_I2C_SetI2CBusId(response, Avtp_I2C_GetI2CBusId(request));
+}
+
+/* Ends the transaction, e.g. after an error. Following requests need a new CR1. */
+static void abort_transaction(void)
+{
+    memset(&current_transaction, 0, sizeof(current_transaction));
+}
+
+/*
+ * Maps the return value of the Zephyr I2C functions to an exception code
+ * (IEEE 1722-2025, Table 29). A NACK is reported by TR1 itself, so it has no exception.
+ */
+static uint8_t bus_error_to_exception(int ret)
+{
+    switch (ret) {
+    case -EIO:
+        return AVTP_I2C_EXC_NONE;
+    case -EBUSY:
+        return AVTP_I2C_EXC_BUS_BUSY;
+    default:
+        return AVTP_I2C_EXC_BUS_TIMEOUT;
+    }
 }
 
 /*
@@ -74,7 +101,11 @@ static size_t count_reads(const Avtp_I2C_t *requests,
  * CR1 START + address, CR3 write byte, CR5 repeated START + read address,
  * CR6/CR7 read byte (CR7 = last byte + STOP), CR4 STOP.
  * The whole request list is passed so a read can look ahead for its length.
- * Invalid sequences and failed bus operations return false without a response.
+ *
+ * Errors are answered with TR1 and an exception code, and the transaction is
+ * aborted: bus errors (NACK, timeout, busy), a wrong bus ID (0xA), requests
+ * without a running transaction (0xC), requests that do not fit the current
+ * phase (0xD), unsupported codes and full buffers (I2C1722_EXC_*).
  *
  * @return true if a response was created.
  */
@@ -83,58 +114,76 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 {
     const Avtp_I2C_t *request = &requests[index];
     i2c_transaction_t *t = &current_transaction;
+    uint8_t code = Avtp_I2C_GetI2CCode(request);
     uint8_t data = Avtp_I2C_GetI2CData(request);
     uint8_t rsp_code = AVTP_I2C_CODE_TR2;
+    uint8_t exc = AVTP_I2C_EXC_NONE;
     uint8_t rsp_data = 0;
+    int ret;
 
-    switch (Avtp_I2C_GetI2CCode(request)) {
+    if (Avtp_I2C_GetI2CBusId(request) != LISTENER_BUS_ID) {
+        create_response(request, response, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_CONTROLLER_CONFLICT,
+                        0);
+        return true;
+    }
+
+    /* Everything except START needs a running transaction */
+    if (!t->active && (code == AVTP_I2C_CODE_CR3 || code == AVTP_I2C_CODE_CR4 ||
+                       code == AVTP_I2C_CODE_CR5 || code == AVTP_I2C_CODE_CR6 ||
+                       code == AVTP_I2C_CODE_CR7)) {
+        create_response(request, response, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR, 0);
+        return true;
+    }
+
+    switch (code) {
     case AVTP_I2C_CODE_CR1: /* START + address byte: new transaction */
         memset(t, 0, sizeof(*t));
+        t->active = true;
         t->address = data >> 1;
         t->read = (data & 0x01U) != 0U;
         break;
 
     case AVTP_I2C_CODE_CR3: /* buffer one write byte */
-        if (current_transaction.write_length >= WRITE_BUF_SIZE) {
-            return false;
+        if (t->read) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* write byte in the read phase */
+        } else if (t->write_length >= WRITE_BUF_SIZE) {
+            exc = I2C1722_EXC_NO_BUFFER;
+        } else {
+            t->write_data[t->write_length++] = data;
         }
-
-        current_transaction.write_data[current_transaction.write_length] =
-            Avtp_I2C_GetI2CData(request);
-
-        current_transaction.write_length++;
         break;
 
     case AVTP_I2C_CODE_CR5: /* repeated START: read phase */
-        t->read = true;
+        if (t->read) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* restart from the read phase would be CR8 */
+        } else {
+            t->read = true;
+        }
         break;
 
     case AVTP_I2C_CODE_CR6: /* read one byte */
     case AVTP_I2C_CODE_CR7: /* read last byte, NACK + STOP */
-    /* First read of this phase: execute the transaction on the bus */
+        if (!t->read) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* read byte in the write phase */
+            break;
+        }
+        /* First read of this phase: execute the transaction on the bus */
         if (t->read_pos >= t->read_length) {
             size_t n = count_reads(requests, num_requests, index);
-
-            /* Check that the requested read fits in read_data. */
-            if (n == 0 || n > READ_BUF_SIZE) {
-                memset(t, 0, sizeof(*t));
-                return false;
+            if (n > READ_BUF_SIZE) {
+                exc = I2C1722_EXC_NO_BUFFER;
+                break;
             }
-
-            int ret;
-
             if (t->write_length > 0) {
-                ret = i2c_write_read(i2c_dev, t->address,
-                                    t->write_data, t->write_length,
-                                    t->read_data, n);
+                ret = i2c_write_read(i2c_dev, t->address, t->write_data, t->write_length,
+                                     t->read_data, n);
             } else {
-                ret = i2c_read(i2c_dev, t->read_data, n, t->address);
+                ret = i2c_read(i2c_dev, t->read_data, (uint32_t)n, t->address);
             }
-
-            /* Do not send read data if the physical I2C operation failed. */
-            if (ret != 0) {
-                memset(t, 0, sizeof(*t));
-                return false;
+            if (ret < 0) {
+                rsp_code = AVTP_I2C_CODE_TR1;
+                exc = bus_error_to_exception(ret);
+                break;
             }
 
             t->write_length = 0;
@@ -144,27 +193,36 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
         rsp_code = AVTP_I2C_CODE_TR3;
         rsp_data = t->read_data[t->read_pos++];
+        if (code == AVTP_I2C_CODE_CR7) {
+            t->active = false; /* STOP */
+        }
         break;
 
     case AVTP_I2C_CODE_CR4: /* STOP: execute the buffered write */
         if (!t->read && t->write_length > 0) {
-            int ret = i2c_write(i2c_dev, t->write_data,
-                                t->write_length, t->address);
-
-            /* Do not report a successful STOP response if the write failed. */
-            if (ret != 0) {
-                memset(t, 0, sizeof(*t));
-                return false;
+            ret = i2c_write(i2c_dev, t->write_data, (uint32_t)t->write_length, t->address);
+            if (ret < 0) {
+                rsp_code = AVTP_I2C_CODE_TR1;
+                exc = bus_error_to_exception(ret);
+                break;
             }
         }
+        t->active = false;
         rsp_code = AVTP_I2C_CODE_TR5;
         break;
 
-    default:
-        return false;
+    default: /* CR2 (10-bit address), CR8, response and reserved codes */
+        exc = I2C1722_EXC_UNSUPPORTED;
+        break;
     }
 
-    create_response(request, response, rsp_code, rsp_data);
+    if (rsp_code == AVTP_I2C_CODE_TR1 || exc != AVTP_I2C_EXC_NONE) {
+        abort_transaction();
+        create_response(request, response, AVTP_I2C_CODE_TR1, exc, 0);
+        return true;
+    }
+
+    create_response(request, response, rsp_code, AVTP_I2C_EXC_NONE, rsp_data);
     return true;
 }
 
