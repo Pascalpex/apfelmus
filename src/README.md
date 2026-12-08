@@ -1,44 +1,92 @@
 # Quickstart
 
-Laptop (`controller/`) reads a temperature sensor on the Nucleo board (`target/`) via ACF_I2C over UDP.
-By default the board uses an **emulated** I2C temperature sensor (ADT7420 @ `0x48`, fed with the CPU temperature).
+The laptop (`controller/`) accesses I2C devices on the Nucleo board (`target/`) via ACF_I2C
+messages (IEEE 1722-2025, 9.4.16) in NTSCF frames over UDP (port 17220).
+The target only replays the I2C bus events and sends the responses back, all device
+knowledge lives in the controller.
 
 | Folder | Content |
 |---|---|
-| `common/` | Packing/unpacking ACF_I2C into IEEE 1722 frames (Open1722), shared by both sides |
-| `target/` | Zephyr app for the Nucleo-F429ZI/F439ZI |
-| `target/emul/` | Everything emulated (only built with `I2C1722_EMUL=ON`, the default) |
-| `controller/` | Linux command line tool |
+| `common/` | Packing/unpacking ACF_I2C messages into IEEE 1722 frames and the remote I2C API `i2c1722_write/read/write_read` (`i2c1722.c/.h`), `i2c_code` / `exception_code` values (`avtp_i2c_codes.h`) |
+| `controller/` | Linux command line tool: UDP transport (`udp_link.c`) and the device drivers |
+| `target/` | Zephyr app for the Nucleo-F439ZI, device independent ACF_I2C listener |
+| `../test/` | Host unit tests (cmocka/CTest) |
+
+All commands below are run from the repository root.
 
 ## Requirements
-- Board connected via USB (ST-LINK) and Ethernet. Network: DHCP by default, static IP see `target/prj.conf`
+- Zephyr workspace and SDK (`west`), see the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
+- Open1722 submodule checked out: `git submodule update --init`
+- Board connected via USB (ST-LINK) and Ethernet
+- I2C devices on `i2c1`: **SCL = PB8 (D15)**, **SDA = PB9 (D14)**
+
+| Device | Address |
+|---|---|
+| MB85RC256V FRAM | `0x50` |
+| BH1750 light sensor | `0x23` (ADDR pin to GND) |
+| MPU-6050 accelerometer/gyroscope | `0x68` (AD0 pin to GND) |
+| SSD1306 OLED 128x64 | `0x3C` (some modules: `0x3D`) |
+| 16x2 LCD (HD44780 + PCF8574) | `0x27` |
 
 ## 1. Board
 ```bash
-cd src/target
-west build -b nucleo_f429zi
-west flash
+west build -b nucleo_f439zi -d build/target src/target
+west flash -d build/target
 picocom -b 115200 /dev/ttyACM0
 ```
+Alternatively copy `build/target/zephyr/zephyr.bin` to the `NODE_F439ZI` USB drive.
 
+Network: DHCP by default, the board is reachable as `apfelmus.local`.
+For a static IP set `CONFIG_NET_DHCPV4=n` and uncomment the two `CONFIG_NET_CONFIG_MY_IPV4_*`
+lines in `target/prj.conf`.
 
 ## 2. Laptop
 ```bash
 cd src/controller
 make
-./controller apfelmus.local        # or the board's IP address
+./controller apfelmus.local <command>   # or the board's IP address
 ```
-Expected: `Temperature: xx.xx °C`
 
-## Using a real sensor
-1. Connect the sensor to `i2c1`: **SDA = PB9 (D14)**, **SCL = PB8 (D15)**
-2. Build without the emulator (`-p` is needed when switching):
-   ```bash
-   west build -p -b nucleo_f429zi -- -DI2C1722_EMUL=OFF
-   west flash
-   ```
-3. In `controller/main.c` set `TEMP_SENSOR_ADDR` (and `TEMP_SENSOR_REG_TEMP` and the °C conversion) for sensor, then `make`.
+| Command | What it does |
+|---|---|
+| `fram_write [text]` | Writes the text (default `HELLO`) to FRAM address `0x0010`, in transactions of up to 32 data bytes |
+| `fram_read [len]` | Reads `len` bytes (1..256, default 5) from FRAM address `0x0010`, prints hex and text |
+| `bh1750` | One-time measurement every 5 s, prints raw value and lux, until Ctrl-C |
+| `mpu6050` | Every 5 s acceleration [g], rotation rate [°/s] and temperature [°C], until Ctrl-C |
+| `oled` | Shows each typed line centered on the OLED (upper case letters, digits and `! . - :`, max. 21 characters), `q!` to quit |
+| `display` | Shows each typed line on the LCD (16 characters visible), `q!` to quit |
 
-Switch back to the emulator: `west build -p -b nucleo_f429zi`.
+The controller waits at most 200 ms for an answer (`udp_link.c`).
 
+### Remote I2C API
+New devices only need code on the controller side. The API in `common/i2c1722.h` works like
+the Zephyr I2C API, but the transaction runs on the target:
+```c
+struct i2c1722_link link;
+udp_link_open(&link, "apfelmus.local");
+i2c1722_write(&link, 0, addr, buf, len);                     /* bus ID 0 */
+i2c1722_write_read(&link, 0, addr, &reg, 1, rbuf, rlen);
+udp_link_close(&link);
+```
+Each call sends one frame (max. 64 ACF_I2C messages) and blocks until the answer arrives.
 
+### Target behavior
+The listener does not know the devices. Write bytes are buffered and sent on the bus at STOP
+or at the first read of a transaction, because Zephyr runs a whole I2C transaction in one call.
+The board logs every received frame and every response on the serial console.
+
+Current limitations: the target has one I2C bus and ignores the bus ID, and errors on the bus
+(e.g. a missing device) are not reported back yet, so the controller can print `OK` although
+nothing answered.
+
+## 3. Tests
+Host unit tests, structured like the Open1722 unit tests:
+```bash
+sudo apt install libcmocka-dev
+cmake -S test -B test/build
+cmake --build test/build --target unittests
+ctest --test-dir test/build --output-on-failure
+```
+
+`target/src/i2c_test_listener.c` contains old on-target tests that were written for the
+previous listener. They are not part of the build.

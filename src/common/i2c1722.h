@@ -15,6 +15,10 @@
 
 #include "avtp_i2c_codes.h" /* AVTP_I2C_CODE_* and AVTP_I2C_EXC_* values */
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define I2C1722_UDP_PORT 17220
 
 // Example values
@@ -103,3 +107,7 @@ int i2c1722_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
  */
 int i2c1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                        const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen);
+
+#ifdef __cplusplus
+}
+#endif

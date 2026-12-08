@@ -3,7 +3,6 @@
  */
 #include <errno.h>
 #include <string.h>
-
 #include "i2c1722.h"
 
 int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_version,
@@ -26,43 +25,49 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_versio
     // 1. UDP encapsulation header
     if (use_udp)
     {
+        //initialize the UDP encapsulation header and the encapsulation sequence number
         Avtp_Udp_Init((Avtp_Udp_t *)pdu);
         Avtp_Udp_SetEncapsulationSeqNo((Avtp_Udp_t *)pdu, seq_num);
     }
 
-    // 2. NTSCF header
+    // 2. NTSCF header (set sequence number, stramID and header format version)
     Avtp_Ntscf_t *ntscf = (Avtp_Ntscf_t *)(pdu + offset);
     Avtp_Ntscf_Init(ntscf, ntscf_version);
     Avtp_Ntscf_SetSequenceNum(ntscf, seq_num);
     Avtp_Ntscf_SetStreamId(ntscf, stream_id);
 
-    // 3. ACF_I2C messages
+    // 3. ACF_I2C messages (the messages array is copied directly after the NTSCF header into the PDU)
     memcpy((uint8_t *)ntscf + cf_header_len, msgs, acf_len);
 
     // 4. NTSCF data length
     Avtp_Ntscf_SetNtscfDataLength(ntscf, (uint16_t)acf_len);
 
+    // returns the PDU length
     return (int)(offset + cf_header_len + acf_len);
 }
 
 int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t stream_id,
                 Avtp_I2C_t *msgs, uint8_t max_msgs, uint32_t *seq_num)
 {
+    //parsing starts after the UDP header if use_udp is true, otherwise it starts at the beginning of the PDU
     size_t offset = use_udp ? AVTP_UDP_HEADER_LEN : 0;
 
+    // Checks mandatory pointers and the minimum length
     if (pdu == NULL || msgs == NULL || seq_num == NULL || pdu_length < offset)
     {
         return -1;
     }
 
+    // Checks the NTSCF header and the stream ID
     const Avtp_Ntscf_t *ntscf = (const Avtp_Ntscf_t *)(pdu + offset);
     if (!Avtp_Ntscf_IsValid(ntscf, pdu_length - offset) ||
         Avtp_Ntscf_GetStreamId(ntscf) != stream_id)
     {
         return -1;
     }
-    *seq_num = Avtp_Ntscf_GetSequenceNum(ntscf);
+    *seq_num = Avtp_Ntscf_GetSequenceNum(ntscf); //extracts the sequence number from the NTSCF header
 
+    //ACF payload
     const uint8_t *acf = (const uint8_t *)ntscf + Avtp_Ntscf_GetHeaderLen(ntscf);
     size_t remaining = Avtp_Ntscf_GetNtscfDataLength(ntscf);
     uint8_t n = 0;
@@ -77,6 +82,7 @@ int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t str
         acf += AVTP_I2C_HEADER_LEN;
         remaining -= AVTP_I2C_HEADER_LEN;
     }
+    // returns the number of ACF_I2C messages extracted from the PDU
     return n;
 }
 

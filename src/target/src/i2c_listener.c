@@ -1,4 +1,4 @@
-#include "i2C_listener.h"
+#include "i2c_listener.h"
 #include "i2c1722.h"
 
 #include <zephyr/drivers/i2c.h>
@@ -44,17 +44,28 @@ static void create_response(const Avtp_I2C_t *request, Avtp_I2C_t *response,
  * Number of bytes to read for the read starting at requests[index]:
  * the CR6 messages that follow plus the final CR7.
  */
-static size_t count_reads(const Avtp_I2C_t *requests, size_t num_requests, size_t index)
+static size_t count_reads(const Avtp_I2C_t *requests,
+                          size_t num_requests,
+                          size_t index)
 {
     size_t n = 0;
+
     for (size_t i = index; i < num_requests; i++) {
         uint8_t code = Avtp_I2C_GetI2CCode(&requests[i]);
-        n++;
-        if (code != AVTP_I2C_CODE_CR6) {
-            break; /* CR7 = last byte */
+
+        if (code == AVTP_I2C_CODE_CR6) {
+            n++;
+        } else if (code == AVTP_I2C_CODE_CR7) {
+            n++;
+            return n;
+        } else {
+            /* Invalid read sequence: CR7 was expected. */
+            return 0;
         }
     }
-    return n;
+
+    /* No final CR7 was found. */
+    return 0;
 }
 
 /**
@@ -63,7 +74,7 @@ static size_t count_reads(const Avtp_I2C_t *requests, size_t num_requests, size_
  * CR1 START + address, CR3 write byte, CR5 repeated START + read address,
  * CR6/CR7 read byte (CR7 = last byte + STOP), CR4 STOP.
  * The whole request list is passed so a read can look ahead for its length.
- * Assumes a correct request sequence and a working bus (no error handling).
+ * Invalid sequences and failed bus operations return false without a response.
  *
  * @return true if a response was created.
  */
@@ -84,7 +95,14 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
         break;
 
     case AVTP_I2C_CODE_CR3: /* buffer one write byte */
-        t->write_data[t->write_length++] = data;
+        if (current_transaction.write_length >= WRITE_BUF_SIZE) {
+            return false;
+        }
+
+        current_transaction.write_data[current_transaction.write_length] =
+            Avtp_I2C_GetI2CData(request);
+
+        current_transaction.write_length++;
         break;
 
     case AVTP_I2C_CODE_CR5: /* repeated START: read phase */
@@ -93,26 +111,51 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
     case AVTP_I2C_CODE_CR6: /* read one byte */
     case AVTP_I2C_CODE_CR7: /* read last byte, NACK + STOP */
-        /* First read of this phase: execute the transaction on the bus */
+    /* First read of this phase: execute the transaction on the bus */
         if (t->read_pos >= t->read_length) {
             size_t n = count_reads(requests, num_requests, index);
-            if (t->write_length > 0) {
-                (void)i2c_write_read(i2c_dev, t->address, t->write_data, t->write_length,
-                                     t->read_data, n);
-            } else {
-                (void)i2c_read(i2c_dev, t->read_data, n, t->address);
+
+            /* Check that the requested read fits in read_data. */
+            if (n == 0 || n > READ_BUF_SIZE) {
+                memset(t, 0, sizeof(*t));
+                return false;
             }
+
+            int ret;
+
+            if (t->write_length > 0) {
+                ret = i2c_write_read(i2c_dev, t->address,
+                                    t->write_data, t->write_length,
+                                    t->read_data, n);
+            } else {
+                ret = i2c_read(i2c_dev, t->read_data, n, t->address);
+            }
+
+            /* Do not send read data if the physical I2C operation failed. */
+            if (ret != 0) {
+                memset(t, 0, sizeof(*t));
+                return false;
+            }
+
             t->write_length = 0;
             t->read_length = n;
             t->read_pos = 0;
         }
+
         rsp_code = AVTP_I2C_CODE_TR3;
         rsp_data = t->read_data[t->read_pos++];
         break;
 
     case AVTP_I2C_CODE_CR4: /* STOP: execute the buffered write */
         if (!t->read && t->write_length > 0) {
-            (void)i2c_write(i2c_dev, t->write_data, t->write_length, t->address);
+            int ret = i2c_write(i2c_dev, t->write_data,
+                                t->write_length, t->address);
+
+            /* Do not report a successful STOP response if the write failed. */
+            if (ret != 0) {
+                memset(t, 0, sizeof(*t));
+                return false;
+            }
         }
         rsp_code = AVTP_I2C_CODE_TR5;
         break;
@@ -131,9 +174,10 @@ size_t i2c_listener_execute(const struct device *i2c_dev, const Avtp_I2C_t *requ
     size_t rsp_count = 0;
 
     for (size_t i = 0; i < num_requests; i++) {
-        if (execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
-            rsp_count++;
+        if (!execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
+            break;
         }
+        rsp_count++;
     }
     return rsp_count;
 }
