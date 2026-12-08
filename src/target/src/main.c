@@ -58,11 +58,29 @@ static int create_listener_socket_udp(uint32_t udp_port)
     return fd;
 }
 
+void print_ip_addresses(void)
+{
+    struct net_if *iface = net_if_get_default();
+    if (!iface) {
+        LOG_INF("No default network interface found.");
+        return;
+    }
 
+    struct net_if_ipv4 *ipv4 = iface->config.ip.ipv4;
+    if (ipv4) {
+        for (int i = 0; i < NET_IF_MAX_IPV4_ADDR; i++) {
+            if (ipv4->unicast[i].ipv4.is_used) {
+                char ip_str[NET_IPV4_ADDR_LEN];
+                net_addr_ntop(AF_INET, &ipv4->unicast[i].ipv4.address.in_addr, ip_str, sizeof(ip_str));
+                LOG_INF("IPv4 Address: %s", ip_str);
+            }
+        }
+    }
+}
 
 int main(void)
 {
-    LOG_INF("i2c1722 target");
+    print_ip_addresses();
 
     int fd = create_listener_socket_udp(I2C1722_UDP_PORT);
     if (fd < 0)
