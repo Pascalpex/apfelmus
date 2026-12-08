@@ -18,7 +18,7 @@ extern "C" {
  * Responses are packed densely into responses (one per request).
  * The transaction state is kept between calls, so a transaction may span lists.
  *
- * @return Number of response messages.
+ * @return Number of response messages generated before processing stopped.
  */
 size_t i2c_listener_execute(
     const struct device *i2c_dev,

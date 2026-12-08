@@ -104,4 +104,62 @@ target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../Open17
 # Create dual tests for all modules
 add_dual_test(test_i2c_codes test_i2c_codes.c)
 add_dual_test(test_i2c1722 test_i2c1722.c i2c1722)
-add_dual_test(test_i2c_listener test_i2c_listener.c i2c_listener)
+
+# Test the target-side listener on the host with fake Zephyr I2C functions.
+add_executable(test_i2c_listener
+    test_i2c_listener.c
+    ../src/target/src/i2c_listener.c
+)
+target_include_directories(test_i2c_listener BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/fakes
+)
+target_include_directories(test_i2c_listener PRIVATE
+    ../Open1722/include
+    ../src/common
+    ../src/target/src
+)
+target_link_libraries(test_i2c_listener PRIVATE cmocka)
+target_compile_options(test_i2c_listener PRIVATE -coverage)
+target_link_options(test_i2c_listener PRIVATE -coverage)
+add_test(NAME test_i2c_listener COMMAND test_i2c_listener)
+add_dependencies(unittests test_i2c_listener)
+
+# Test controller peripheral drivers with a mocked remote-I2C API.
+add_executable(test_controller_drivers
+    test_controller_drivers.c
+    ../src/controller/bh1750.c
+    ../src/controller/fram.c
+    ../src/controller/mpu6050.c
+    ../src/controller/oled.c
+    ../src/controller/display.c
+)
+target_include_directories(test_controller_drivers PRIVATE
+    ../Open1722/include
+    ../src/common
+    ../src/controller
+)
+target_link_libraries(test_controller_drivers PRIVATE cmocka)
+target_compile_options(test_controller_drivers PRIVATE -coverage)
+target_link_options(test_controller_drivers PRIVATE -coverage)
+add_test(NAME test_controller_drivers COMMAND test_controller_drivers)
+add_dependencies(unittests test_controller_drivers)
+
+# # Exercise the real UDP callbacks against a local loopback peer.
+# find_package(Threads REQUIRED)
+# add_executable(test_udp_link
+#     test_udp_link.cpp
+#     ../src/controller/udp_link.c
+# )
+# target_include_directories(test_udp_link PRIVATE
+#     ../Open1722/include
+#     ../src/common
+#     ../src/controller
+# )
+# target_link_libraries(test_udp_link PRIVATE Threads::Threads)
+# add_test(NAME test_udp_link COMMAND test_udp_link)
+# set_tests_properties(test_udp_link PROPERTIES
+#     DISABLED TRUE
+#     RUN_SERIAL TRUE
+#     TIMEOUT 10
+# )
+# add_dependencies(unittests test_udp_link)

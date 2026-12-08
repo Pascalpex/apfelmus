@@ -71,17 +71,28 @@ static uint8_t bus_error_to_exception(int ret)
  * Number of bytes to read for the read starting at requests[index]:
  * the CR6 messages that follow plus the final CR7.
  */
-static size_t count_reads(const Avtp_I2C_t *requests, size_t num_requests, size_t index)
+static size_t count_reads(const Avtp_I2C_t *requests,
+                          size_t num_requests,
+                          size_t index)
 {
     size_t n = 0;
+
     for (size_t i = index; i < num_requests; i++) {
         uint8_t code = Avtp_I2C_GetI2CCode(&requests[i]);
-        n++;
-        if (code != AVTP_I2C_CODE_CR6) {
-            break; /* CR7 = last byte */
+
+        if (code == AVTP_I2C_CODE_CR6) {
+            n++;
+        } else if (code == AVTP_I2C_CODE_CR7) {
+            n++;
+            return n;
+        } else {
+            /* Invalid read sequence: CR7 was expected. */
+            return 0;
         }
     }
-    return n;
+
+    /* No final CR7 was found. */
+    return 0;
 }
 
 /**
@@ -174,10 +185,12 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
                 exc = bus_error_to_exception(ret);
                 break;
             }
+
             t->write_length = 0;
             t->read_length = n;
             t->read_pos = 0;
         }
+
         rsp_code = AVTP_I2C_CODE_TR3;
         rsp_data = t->read_data[t->read_pos++];
         if (code == AVTP_I2C_CODE_CR7) {
@@ -219,9 +232,10 @@ size_t i2c_listener_execute(const struct device *i2c_dev, const Avtp_I2C_t *requ
     size_t rsp_count = 0;
 
     for (size_t i = 0; i < num_requests; i++) {
-        if (execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
-            rsp_count++;
+        if (!execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
+            break;
         }
+        rsp_count++;
     }
     return rsp_count;
 }
