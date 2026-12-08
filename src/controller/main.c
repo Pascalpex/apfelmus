@@ -7,6 +7,8 @@
  *   mpu6050.c   MPU-6050 accelerometer/gyroscope
  *   oled.c      128x64 OLED display
  *   display.c   16x2 character LCD (HD44780 + PCF8574)
+ *   bmp180.c    BMP180 pressure/temperature sensor
+ *   bmp280.c    BMP280 / BME280 pressure/temperature(/humidity) sensor
  */
 #include <ctype.h>
 #include <stdio.h>
@@ -21,6 +23,8 @@
 #include "mpu6050.h"
 #include "oled.h"
 #include "display.h"
+#include "bmp180.h"
+#include "bmp280.h"
 
 #define FRAM_TEST_ADDR  0x0010 /* FRAM memory address used by the commands */
 #define SENSOR_PERIOD_S 5      /* sensor polling period in seconds */
@@ -88,6 +92,52 @@ static void cmd_mpu6050(struct i2c1722_link *link)
     printf("         temp        %.1f °C\n", MPU6050_TEMP_TO_C(r.temp));
 }
 
+static void cmd_bmp180(struct i2c1722_link *link)
+{
+    struct bmp180_result r;
+    uint8_t chip_id = 0;
+    int ret = bmp180_read(link, &r, &chip_id);
+
+    if (ret == BMP180_ERR_CHIP_ID)
+    {
+        printf("BMP180: unexpected chip ID 0x%02X at 0x%02X\n", chip_id, BMP180_ADDR);
+        return;
+    }
+    if (ret != 0)
+    {
+        printf("BMP180 read FAILED\n");
+        return;
+    }
+    printf("BMP180: %.1f °C, %.2f hPa\n", r.temp_01c / 10.0, r.pressure_pa / 100.0);
+}
+
+static void cmd_bmp280(struct i2c1722_link *link)
+{
+    struct bmp280_result r;
+    uint8_t chip_id = 0;
+    int ret = bmp280_read(link, &r, &chip_id);
+
+    if (ret == BMP280_ERR_CHIP_ID)
+    {
+        printf("BMP280: unexpected chip ID 0x%02X at 0x%02X\n", chip_id, BMP280_ADDR);
+        return;
+    }
+    if (ret != 0)
+    {
+        printf("BMP280 read FAILED\n");
+        return;
+    }
+    if (r.is_bme280)
+    {
+        printf("BME280: %.2f °C, %.2f hPa, %.1f %%RH\n", r.temp_c, r.pressure_pa / 100.0,
+               r.humidity);
+    }
+    else
+    {
+        printf("BMP280: %.2f °C, %.2f hPa\n", r.temp_c, r.pressure_pa / 100.0);
+    }
+}
+
 static int oled_show(struct i2c1722_link *link, const char *text)
 {
     if (strlen(text) > OLED_MAX_CHARS)
@@ -144,7 +194,7 @@ int main(int argc, char *argv[])
     if (argc < 3)
     {
         fprintf(stderr, "Usage: %s <target-ip-or-hostname> "
-                        "<oled | display | bh1750 | mpu6050 | fram_write [text] | fram_read [len]>\n",
+                        "<oled | display | bh1750 | mpu6050 | bmp180 | bmp280 | fram_write [text] | fram_read [len]>\n",
                 argv[0]);
         return 1;
     }
@@ -172,6 +222,14 @@ int main(int argc, char *argv[])
     else if (strcmp(cmd, "mpu6050") == 0)
     {
         sensor_loop(&link, cmd_mpu6050);
+    }
+    else if (strcmp(cmd, "bmp180") == 0)
+    {
+        sensor_loop(&link, cmd_bmp180);
+    }
+    else if (strcmp(cmd, "bmp280") == 0)
+    {
+        sensor_loop(&link, cmd_bmp280);
     }
     else if (strcmp(cmd, "oled") == 0)
     {
