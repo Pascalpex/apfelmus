@@ -1,0 +1,46 @@
+name: Build Target (Zephyr)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  BOARD: nucleo_f439zi
+
+jobs:
+  build-target:
+    name: Target (Zephyr - Nucleo F439ZI)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (including submodules)
+        uses: actions/checkout@v4
+        with:
+          path: app
+          submodules: recursive
+
+      - name: Set up Zephyr environment & SDK
+        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          toolchains: arm-zephyr-eabi
+
+      - name: Initialize & update West workspace
+        run: |
+          west init -l app
+          west update --narrow -o=--depth=1
+          west zephyr-export
+
+      - name: Build firmware with West
+        run: |
+          west build -p always -b $BOARD app/src/target
+
+      - name: Upload target artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: target-firmware-nucleo-f439zi
+          path: |
+            build/zephyr/zephyr.elf
+            build/zephyr/zephyr.hex
+            build/zephyr/zephyr.bin
+          if-no-files-found: warn
