@@ -1,8 +1,8 @@
-#ifndef TEST_FAKE_ZEPHYR_DEVICE_H
-#define TEST_FAKE_ZEPHYR_DEVICE_H
+/*
+ * Minimal stand-in for <zephyr/device.h>, so target code can be built and tested on the host.
+ */
+#pragma once
 
 struct device {
-    int unused;
+    const char *name;
 };
-
-#endif

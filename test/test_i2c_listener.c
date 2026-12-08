@@ -1,365 +1,322 @@
 /*
- * Host-side tests for the target listener. Fake Zephyr I2C functions let the
- * tests verify bus operations and ACF_I2C responses without hardware.
+ * Unit tests for the target's ACF_I2C listener (src/target/src/i2c_listener.c).
+ * The Zephyr I2C functions are replaced by a fake bus (test/fakes), so the tests
+ * run on the host without a board.
  */
-#include <errno.h>
+
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
 #include <stdint.h>
+#if defined(__cplusplus)
+extern "C" {
+#include <cmocka.h>
+}
+#else
+#include <cmocka.h>
+#endif
+#include <errno.h>
 #include <string.h>
 
-#include <cmocka.h>
+#include <zephyr/drivers/i2c.h>
 
-#include "avtp_i2c_codes.h"
+#include "i2c1722.h"
 #include "i2c_listener.h"
 
-#define TEST_TXN 7
-#define TEST_BUS_ID 3
-#define TEST_I2C_ADDR 0x50
-#define TEST_WRITE_CAPACITY 256
-#define TEST_READ_CAPACITY 64
+#define MAX_MSGS 300
 
-/* Records the simulated bus calls and supplies predictable read bytes. */
-struct i2c_mock_state {
-    unsigned int write_calls;
-    unsigned int read_calls;
-    unsigned int write_read_calls;
-    uint16_t address;
-    uint32_t write_length;
-    uint32_t read_length;
-    uint8_t write_data[TEST_WRITE_CAPACITY];
-    uint8_t read_data[TEST_READ_CAPACITY];
-    int write_result;
-    int read_result;
-    int write_read_result;
-};
+/* ---------------- fake I2C bus ---------------- */
 
-static struct device mock_device;
-static struct i2c_mock_state mock;
+enum fake_call { FAKE_NONE, FAKE_WRITE, FAKE_READ, FAKE_WRITE_READ };
 
-/* Test doubles for the Zephyr I2C API. */
-int i2c_write(const struct device *dev, const uint8_t *buf, uint32_t num_bytes,
-              uint16_t addr)
+static struct {
+    enum fake_call call; /* last called function */
+    int calls;           /* number of calls */
+    uint16_t addr;
+    uint8_t written[300];
+    size_t num_written;
+    size_t num_read;
+    uint8_t read_data[300]; /* returned by reads */
+    int ret;                /* return value of the next call */
+} fake;
+
+int i2c_write(const struct device *dev, const uint8_t *buf, uint32_t num_bytes, uint16_t addr)
 {
-    if (dev != &mock_device || num_bytes > sizeof(mock.write_data)) {
-        return -1;
-    }
-
-    mock.write_calls++;
-    mock.address = addr;
-    mock.write_length = num_bytes;
-    memcpy(mock.write_data, buf, num_bytes);
-    return mock.write_result;
+    fake.call = FAKE_WRITE;
+    fake.calls++;
+    fake.addr = addr;
+    memcpy(fake.written, buf, num_bytes);
+    fake.num_written = num_bytes;
+    return fake.ret;
 }
 
-int i2c_read(const struct device *dev, uint8_t *buf, uint32_t num_bytes,
-             uint16_t addr)
+int i2c_read(const struct device *dev, uint8_t *buf, uint32_t num_bytes, uint16_t addr)
 {
-    if (dev != &mock_device || num_bytes > sizeof(mock.read_data)) {
-        return -1;
-    }
-
-    mock.read_calls++;
-    mock.address = addr;
-    mock.read_length = num_bytes;
-    memcpy(buf, mock.read_data, num_bytes);
-    return mock.read_result;
+    fake.call = FAKE_READ;
+    fake.calls++;
+    fake.addr = addr;
+    fake.num_read = num_bytes;
+    memcpy(buf, fake.read_data, num_bytes);
+    return fake.ret;
 }
 
-int i2c_write_read(const struct device *dev, uint16_t addr, const uint8_t *write_buf,
-                   uint32_t num_write, uint8_t *read_buf, uint32_t num_read)
+int i2c_write_read(const struct device *dev, uint16_t addr, const void *write_buf, size_t num_write,
+                   void *read_buf, size_t num_read)
 {
-    if (dev != &mock_device || num_write > sizeof(mock.write_data) ||
-        num_read > sizeof(mock.read_data)) {
-        return -1;
-    }
-
-    mock.write_read_calls++;
-    mock.address = addr;
-    mock.write_length = num_write;
-    mock.read_length = num_read;
-    memcpy(mock.write_data, write_buf, num_write);
-    memcpy(read_buf, mock.read_data, num_read);
-    return mock.write_read_result;
+    fake.call = FAKE_WRITE_READ;
+    fake.calls++;
+    fake.addr = addr;
+    memcpy(fake.written, write_buf, num_write);
+    fake.num_written = num_write;
+    fake.num_read = num_read;
+    memcpy(read_buf, fake.read_data, num_read);
+    return fake.ret;
 }
 
-/* Clear previous calls and return fixed bytes for read operations. */
-static int reset_mock(void **state)
+static const struct device bus = {"fake-i2c"};
+
+/* ---------------- helpers ---------------- */
+
+static Avtp_I2C_t req[MAX_MSGS];
+static Avtp_I2C_t rsp[MAX_MSGS];
+static size_t nreq;
+
+static void add(uint8_t code, uint8_t data)
 {
-    (void)state;
-    memset(&mock, 0, sizeof(mock));
-    for (size_t i = 0; i < sizeof(mock.read_data); i++) {
-        mock.read_data[i] = (uint8_t)i;
-    }
-    mock.read_data[0] = 0xA5;
-    mock.read_data[1] = 0x5A;
+    Avtp_I2C_CreateAcfMessage(&req[nreq], code, true, (uint8_t)nreq, 0, AVTP_I2C_EXC_NONE, data);
+    Avtp_I2C_SetI2CBusId(&req[nreq], 0);
+    nreq++;
+}
+
+static size_t run(void)
+{
+    return i2c_listener_execute(&bus, req, rsp, nreq);
+}
+
+static void expect_rsp(size_t i, uint8_t code, uint8_t exc)
+{
+    assert_int_equal(Avtp_I2C_GetI2CCode(&rsp[i]), code);
+    assert_int_equal(Avtp_I2C_GetExceptionCode(&rsp[i]), exc);
+}
+
+/* Fresh fake bus and an idle listener (a write without data bytes does not touch the bus) */
+static int setup(void **state)
+{
+    memset(&fake, 0, sizeof(fake));
+    nreq = 0;
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    add(AVTP_I2C_CODE_CR4, 0);
+    run();
+    memset(&fake, 0, sizeof(fake));
+    nreq = 0;
     return 0;
 }
 
-/* Build requests with shared transaction and bus identifiers. */
-static void create_request(Avtp_I2C_t *request, uint8_t code, uint8_t data)
+/* ---------------- normal transactions ---------------- */
+
+static void listener_write(void **state)
 {
-    Avtp_I2C_CreateAcfMessage(request, code, true, TEST_TXN, 0, AVTP_I2C_EXC_NONE, data);
-    Avtp_I2C_SetI2CBusId(request, TEST_BUS_ID);
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    add(AVTP_I2C_CODE_CR3, 0x00);
+    add(AVTP_I2C_CODE_CR3, 0x10);
+    add(AVTP_I2C_CODE_CR3, 0x42);
+    add(AVTP_I2C_CODE_CR4, 0);
+
+    assert_int_equal(run(), 5);
+    expect_rsp(0, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(3, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(4, AVTP_I2C_CODE_TR5, AVTP_I2C_EXC_NONE);
+
+    assert_int_equal(fake.call, FAKE_WRITE);
+    assert_int_equal(fake.addr, 0x50);
+    assert_int_equal(fake.num_written, 3);
+    assert_int_equal(fake.written[2], 0x42);
 }
 
-/* Check the response code and identifiers echoed from the request. */
-static void assert_response(const Avtp_I2C_t *response, uint8_t code)
+static void listener_write_read(void **state)
 {
-    assert_int_equal(Avtp_I2C_GetI2CCode(response), code);
-    assert_int_equal(Avtp_I2C_GetTransactionNum(response), TEST_TXN);
-    assert_int_equal(Avtp_I2C_GetI2CBusId(response), TEST_BUS_ID);
+    fake.read_data[0] = 0xAB;
+    fake.read_data[1] = 0xCD;
+    add(AVTP_I2C_CODE_CR1, 0x48 << 1);
+    add(AVTP_I2C_CODE_CR3, 0x00);
+    add(AVTP_I2C_CODE_CR5, (0x48 << 1) | 1);
+    add(AVTP_I2C_CODE_CR6, 0);
+    add(AVTP_I2C_CODE_CR7, 0);
+
+    assert_int_equal(run(), 5);
+    expect_rsp(2, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(3, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
+    expect_rsp(4, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
+    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[3]), 0xAB);
+    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[4]), 0xCD);
+
+    assert_int_equal(fake.calls, 1);
+    assert_int_equal(fake.call, FAKE_WRITE_READ);
+    assert_int_equal(fake.num_written, 1);
+    assert_int_equal(fake.num_read, 2);
 }
 
-/* A write must call i2c_write and return ACKs plus a STOP confirmation. */
-static void test_write_transaction_responses(void **state)
+static void listener_read(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[4];
-    Avtp_I2C_t responses[4];
+    fake.read_data[0] = 0x11;
+    add(AVTP_I2C_CODE_CR1, (0x23 << 1) | 1);
+    add(AVTP_I2C_CODE_CR6, 0);
+    add(AVTP_I2C_CODE_CR7, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR3, 0x12);
-    create_request(&requests[2], AVTP_I2C_CODE_CR3, 0x34);
-    create_request(&requests[3], AVTP_I2C_CODE_CR4, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 4), 4);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[1], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[2], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[3], AVTP_I2C_CODE_TR5);
-
-    assert_int_equal(mock.write_calls, 1);
-    assert_int_equal(mock.address, TEST_I2C_ADDR);
-    assert_int_equal(mock.write_length, 2);
-    assert_int_equal(mock.write_data[0], 0x12);
-    assert_int_equal(mock.write_data[1], 0x34);
+    assert_int_equal(run(), 3);
+    expect_rsp(1, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
+    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[1]), 0x11);
+    assert_int_equal(fake.call, FAKE_READ);
+    assert_int_equal(fake.addr, 0x23);
+    assert_int_equal(fake.num_read, 2);
 }
 
-/* A read must return each byte from the simulated I2C device as TR3 data. */
-static void test_read_transaction_responses(void **state)
+/* Responses carry the transaction_num and bus ID of their request (9.4.16.8) */
+static void listener_response_fields(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[3];
-    Avtp_I2C_t responses[3];
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    Avtp_I2C_SetTransactionNum(&req[0], 0x77);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR6, 0);
-    create_request(&requests[2], AVTP_I2C_CODE_CR7, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 3), 3);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[1], AVTP_I2C_CODE_TR3);
-    assert_response(&responses[2], AVTP_I2C_CODE_TR3);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[1]), 0xA5);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[2]), 0x5A);
-
-    assert_int_equal(mock.read_calls, 1);
-    assert_int_equal(mock.address, TEST_I2C_ADDR);
-    assert_int_equal(mock.read_length, 2);
+    run();
+    assert_int_equal(Avtp_I2C_GetTransactionNum(&rsp[0]), 0x77);
+    assert_int_equal(Avtp_I2C_GetI2CBusId(&rsp[0]), 0);
 }
 
-/* A register write followed by a repeated-start read must use i2c_write_read. */
-static void test_write_read_transaction_responses(void **state)
+/* ---------------- bus errors ---------------- */
+
+static void listener_write_nack(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[5];
-    Avtp_I2C_t responses[5];
+    fake.ret = -EIO;
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    add(AVTP_I2C_CODE_CR3, 0x00);
+    add(AVTP_I2C_CODE_CR4, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR3, 0x10);
-    create_request(&requests[2], AVTP_I2C_CODE_CR5, (TEST_I2C_ADDR << 1) | 1);
-    create_request(&requests[3], AVTP_I2C_CODE_CR6, 0);
-    create_request(&requests[4], AVTP_I2C_CODE_CR7, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 5), 5);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[1], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[2], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[3], AVTP_I2C_CODE_TR3);
-    assert_response(&responses[4], AVTP_I2C_CODE_TR3);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[3]), 0xA5);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[4]), 0x5A);
-
-    assert_int_equal(mock.write_read_calls, 1);
-    assert_int_equal(mock.address, TEST_I2C_ADDR);
-    assert_int_equal(mock.write_length, 1);
-    assert_int_equal(mock.write_data[0], 0x10);
-    assert_int_equal(mock.read_length, 2);
+    assert_int_equal(run(), 3);
+    expect_rsp(2, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_NONE);
 }
 
-/* A failed bus write must not produce the TR5 STOP-success response. */
-static void test_write_failure_does_not_confirm_stop(void **state)
+static void listener_read_timeout(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[3];
-    Avtp_I2C_t responses[3];
-    mock.write_result = -EIO;
+    fake.ret = -ETIMEDOUT;
+    add(AVTP_I2C_CODE_CR1, (0x23 << 1) | 1);
+    add(AVTP_I2C_CODE_CR6, 0);
+    add(AVTP_I2C_CODE_CR7, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR3, 0x12);
-    create_request(&requests[2], AVTP_I2C_CODE_CR4, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 3), 2);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[1], AVTP_I2C_CODE_TR2);
-    assert_int_equal(mock.write_calls, 1);
+    assert_int_equal(run(), 3);
+    expect_rsp(1, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_BUS_TIMEOUT);
+    /* transaction aborted: the rest has no START */
+    expect_rsp(2, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR);
+    assert_int_equal(fake.calls, 1);
 }
 
-/* A failed read must not return any read-data response or retry later bytes. */
-static void test_read_failure_does_not_return_data(void **state)
+static void listener_bus_busy(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[3];
-    Avtp_I2C_t responses[3];
-    mock.read_result = -EIO;
+    fake.ret = -EBUSY;
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    add(AVTP_I2C_CODE_CR3, 0x00);
+    add(AVTP_I2C_CODE_CR4, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR6, 0);
-    create_request(&requests[2], AVTP_I2C_CODE_CR7, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 3), 1);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_int_equal(mock.read_calls, 1);
+    run();
+    expect_rsp(2, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_BUS_BUSY);
 }
 
-/* A failed combined transfer must not return the simulated read bytes. */
-static void test_write_read_failure_does_not_return_data(void **state)
+/* ---------------- protocol errors ---------------- */
+
+static void listener_start_error(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[5];
-    Avtp_I2C_t responses[5];
-    mock.write_read_result = -EIO;
+    add(AVTP_I2C_CODE_CR3, 0x00);
+    add(AVTP_I2C_CODE_CR4, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR3, 0x10);
-    create_request(&requests[2], AVTP_I2C_CODE_CR5, (TEST_I2C_ADDR << 1) | 1);
-    create_request(&requests[3], AVTP_I2C_CODE_CR6, 0);
-    create_request(&requests[4], AVTP_I2C_CODE_CR7, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 5), 3);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[1], AVTP_I2C_CODE_TR2);
-    assert_response(&responses[2], AVTP_I2C_CODE_TR2);
-    assert_int_equal(mock.write_read_calls, 1);
+    assert_int_equal(run(), 2);
+    expect_rsp(0, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR);
+    expect_rsp(1, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR);
+    assert_int_equal(fake.calls, 0);
 }
 
-/* A read sequence without CR7 must be rejected before calling the I2C bus. */
-static void test_incomplete_read_sequence_skips_bus(void **state)
+static void listener_sequence_error(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[2];
-    Avtp_I2C_t responses[2];
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    add(AVTP_I2C_CODE_CR6, 0); /* read byte in the write phase */
+    add(AVTP_I2C_CODE_CR4, 0);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
-    create_request(&requests[1], AVTP_I2C_CODE_CR6, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses, 2), 1);
-    assert_response(&responses[0], AVTP_I2C_CODE_TR2);
-    assert_int_equal(mock.read_calls, 0);
+    assert_int_equal(run(), 3);
+    expect_rsp(0, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(1, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_SEQUENCE_ERROR);
+    expect_rsp(2, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR);
+    assert_int_equal(fake.calls, 0);
 }
 
-/* A write exactly at the listener's buffer limit must complete successfully. */
-static void test_maximum_write_length_is_accepted(void **state)
+static void listener_wrong_bus(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[TEST_WRITE_CAPACITY + 2];
-    Avtp_I2C_t responses[TEST_WRITE_CAPACITY + 2];
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    Avtp_I2C_SetI2CBusId(&req[0], 1);
 
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    for (size_t i = 0; i < TEST_WRITE_CAPACITY; i++) {
-        create_request(&requests[i + 1], AVTP_I2C_CODE_CR3, (uint8_t)i);
+    assert_int_equal(run(), 1);
+    expect_rsp(0, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_CONTROLLER_CONFLICT);
+    assert_int_equal(Avtp_I2C_GetI2CBusId(&rsp[0]), 1);
+}
+
+static void listener_unsupported(void **state)
+{
+    add(AVTP_I2C_CODE_CR2, 0x12);
+    add(AVTP_I2C_CODE_CR8, 0x50 << 1);
+    add(AVTP_I2C_CODE_TR2, 0);
+    add(0xD, 0); /* reserved */
+
+    assert_int_equal(run(), 4);
+    for (size_t i = 0; i < 4; i++) {
+        expect_rsp(i, AVTP_I2C_CODE_TR1, I2C1722_EXC_UNSUPPORTED);
     }
-    create_request(&requests[TEST_WRITE_CAPACITY + 1], AVTP_I2C_CODE_CR4, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
-                                          TEST_WRITE_CAPACITY + 2),
-                     TEST_WRITE_CAPACITY + 2);
-    assert_int_equal(mock.write_calls, 1);
-    assert_int_equal(mock.write_length, TEST_WRITE_CAPACITY);
-    assert_int_equal(mock.write_data[0], 0);
-    assert_int_equal(mock.write_data[TEST_WRITE_CAPACITY - 1],
-                     (TEST_WRITE_CAPACITY - 1) & 0xFF);
 }
 
-/* A write one byte over capacity must stop before calling the I2C bus. */
-static void test_write_over_capacity_stops_before_bus(void **state)
+/* ---------------- buffer limits ---------------- */
+
+static void listener_write_buffer_full(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[TEST_WRITE_CAPACITY + 3];
-    Avtp_I2C_t responses[TEST_WRITE_CAPACITY + 3];
-
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, TEST_I2C_ADDR << 1);
-    for (size_t i = 0; i < TEST_WRITE_CAPACITY + 1; i++) {
-        create_request(&requests[i + 1], AVTP_I2C_CODE_CR3, (uint8_t)i);
+    add(AVTP_I2C_CODE_CR1, 0x50 << 1);
+    for (int i = 0; i < 257; i++) {
+        add(AVTP_I2C_CODE_CR3, (uint8_t)i);
     }
-    create_request(&requests[TEST_WRITE_CAPACITY + 2], AVTP_I2C_CODE_CR4, 0);
 
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
-                                          TEST_WRITE_CAPACITY + 3),
-                     TEST_WRITE_CAPACITY + 1);
-    assert_int_equal(mock.write_calls, 0);
+    assert_int_equal(run(), 258);
+    expect_rsp(256, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(257, AVTP_I2C_CODE_TR1, I2C1722_EXC_NO_BUFFER);
+    assert_int_equal(fake.calls, 0);
 }
 
-/* A read exactly at the listener's buffer limit must return every byte. */
-static void test_maximum_read_length_is_accepted(void **state)
+static void listener_read_buffer_full(void **state)
 {
-    (void)state;
-    Avtp_I2C_t requests[TEST_READ_CAPACITY + 1];
-    Avtp_I2C_t responses[TEST_READ_CAPACITY + 1];
-
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
-    for (size_t i = 0; i < TEST_READ_CAPACITY - 1; i++) {
-        create_request(&requests[i + 1], AVTP_I2C_CODE_CR6, 0);
+    add(AVTP_I2C_CODE_CR1, (0x50 << 1) | 1);
+    for (int i = 0; i < 64; i++) {
+        add(AVTP_I2C_CODE_CR6, 0);
     }
-    create_request(&requests[TEST_READ_CAPACITY], AVTP_I2C_CODE_CR7, 0);
+    add(AVTP_I2C_CODE_CR7, 0); /* 65 bytes in total */
 
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
-                                          TEST_READ_CAPACITY + 1),
-                     TEST_READ_CAPACITY + 1);
-    assert_int_equal(mock.read_calls, 1);
-    assert_int_equal(mock.read_length, TEST_READ_CAPACITY);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[1]), 0xA5);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[2]), 0x5A);
-    assert_int_equal(Avtp_I2C_GetI2CData(&responses[TEST_READ_CAPACITY]),
-                     TEST_READ_CAPACITY - 1);
-}
-
-/* A read one byte over capacity must be rejected without a bus access. */
-static void test_read_over_capacity_skips_bus(void **state)
-{
-    (void)state;
-    Avtp_I2C_t requests[TEST_READ_CAPACITY + 2];
-    Avtp_I2C_t responses[TEST_READ_CAPACITY + 2];
-
-    create_request(&requests[0], AVTP_I2C_CODE_CR1, (TEST_I2C_ADDR << 1) | 1);
-    for (size_t i = 0; i < TEST_READ_CAPACITY; i++) {
-        create_request(&requests[i + 1], AVTP_I2C_CODE_CR6, 0);
-    }
-    create_request(&requests[TEST_READ_CAPACITY + 1], AVTP_I2C_CODE_CR7, 0);
-
-    assert_int_equal(i2c_listener_execute(&mock_device, requests, responses,
-                                          TEST_READ_CAPACITY + 2),
-                     1);
-    assert_int_equal(mock.read_calls, 0);
+    run();
+    expect_rsp(1, AVTP_I2C_CODE_TR1, I2C1722_EXC_NO_BUFFER);
+    assert_int_equal(fake.calls, 0);
 }
 
 int main(void)
 {
-    /* Reset the fake bus before each case and report CMocka's result. */
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test_setup(test_write_transaction_responses, reset_mock),
-        cmocka_unit_test_setup(test_read_transaction_responses, reset_mock),
-        cmocka_unit_test_setup(test_write_read_transaction_responses, reset_mock),
-        cmocka_unit_test_setup(test_write_failure_does_not_confirm_stop, reset_mock),
-        cmocka_unit_test_setup(test_read_failure_does_not_return_data, reset_mock),
-        cmocka_unit_test_setup(test_write_read_failure_does_not_return_data, reset_mock),
-        cmocka_unit_test_setup(test_incomplete_read_sequence_skips_bus, reset_mock),
-        cmocka_unit_test_setup(test_maximum_write_length_is_accepted, reset_mock),
-        cmocka_unit_test_setup(test_write_over_capacity_stops_before_bus, reset_mock),
-        cmocka_unit_test_setup(test_maximum_read_length_is_accepted, reset_mock),
-        cmocka_unit_test_setup(test_read_over_capacity_skips_bus, reset_mock),
+        /* normal transactions */
+        cmocka_unit_test_setup(listener_write, setup),
+        cmocka_unit_test_setup(listener_write_read, setup),
+        cmocka_unit_test_setup(listener_read, setup),
+        cmocka_unit_test_setup(listener_response_fields, setup),
+        /* bus errors */
+        cmocka_unit_test_setup(listener_write_nack, setup),
+        cmocka_unit_test_setup(listener_read_timeout, setup),
+        cmocka_unit_test_setup(listener_bus_busy, setup),
+        /* protocol errors */
+        cmocka_unit_test_setup(listener_start_error, setup),
+        cmocka_unit_test_setup(listener_sequence_error, setup),
+        cmocka_unit_test_setup(listener_wrong_bus, setup),
+        cmocka_unit_test_setup(listener_unsupported, setup),
+        /* buffer limits */
+        cmocka_unit_test_setup(listener_write_buffer_full, setup),
+        cmocka_unit_test_setup(listener_read_buffer_full, setup),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

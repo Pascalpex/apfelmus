@@ -75,9 +75,12 @@ The listener does not know the devices. Write bytes are buffered and sent on the
 or at the first read of a transaction, because Zephyr runs a whole I2C transaction in one call.
 The board logs every received frame and every response on the serial console.
 
-Current limitations: the target has one I2C bus and ignores the bus ID, and errors on the bus
-(e.g. a missing device) are not reported back yet, so the controller can print `OK` although
-nothing answered.
+Errors are answered with TR1 and an exception code and abort the transaction: NACK (no
+exception), bus timeout (0x8), bus busy (0x9), wrong bus ID (0xA, the target only has bus 0),
+request without START (0xC), request that does not fit the current phase (0xD), and the project
+specific codes `I2C1722_EXC_UNSUPPORTED` (0x4: CR2, CR8, reserved codes) and
+`I2C1722_EXC_NO_BUFFER` (0x5: more than 256 write or 64 read bytes per transaction).
+The controller currently reports every TR1 as `FAILED` and does not evaluate the exception code.
 
 ## 3. Tests
 Host unit tests, structured like the Open1722 unit tests:
