@@ -1,13 +1,43 @@
+/*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
 #include <errno.h>
 #include <unistd.h>
 
 #include "display.h"
 
 /* Pin-Belegung des PCF8574 am Display */
-#define LCD_RS (1 << 0) // Register Select (0 = Command, 1 = Data)
-#define LCD_RW (1 << 1) // Read/Write (0 = Write)
-#define LCD_EN (1 << 2) // Enable
-#define LCD_BL (1 << 3) // Backlight (1 = An, 0 = Aus)
+#define LCD_RS (1U << 0) // Register Select (0 = Command, 1 = Data)
+#define LCD_RW (1U << 1) // Read/Write (0 = Write)
+#define LCD_EN (1U << 2) // Enable
+#define LCD_BL (1U << 3) // Backlight (1 = An, 0 = Aus)
 
 /* Helper: Sendet 1 Byte direkt über I2C an den PCF8574 */
 static int lcd_write_pcf(struct i2c1722_link *link, uint8_t data)
@@ -18,11 +48,11 @@ static int lcd_write_pcf(struct i2c1722_link *link, uint8_t data)
 /* Helper: Überträgt ein 4-Bit-Nibble mit gepulstem Enable-Pin */
 static int lcd_send_nibble(struct i2c1722_link *link, uint8_t nibble, uint8_t mode)
 {
-	uint8_t data = (nibble & 0xF0) | mode | LCD_BL;
+	uint8_t data = (uint8_t)((nibble & 0xF0U) | mode | LCD_BL);
 	int ret;
 
 	// Enable HIGH
-	ret = lcd_write_pcf(link, data | LCD_EN);
+	ret = lcd_write_pcf(link, (uint8_t)(data | LCD_EN));
 	if (ret != 0)
 	{
 		return ret;
@@ -31,7 +61,7 @@ static int lcd_send_nibble(struct i2c1722_link *link, uint8_t nibble, uint8_t mo
 	usleep(1); // Min. 450 ns für Enable-Puls halten
 
 	// Enable LOW (Übernahme der Daten durch das Display)
-	ret = lcd_write_pcf(link, data & ~LCD_EN);
+	ret = lcd_write_pcf(link, (uint8_t)(data & ~LCD_EN));
 	if (ret != 0)
 	{
 		return ret;
@@ -49,9 +79,9 @@ static int lcd_send_byte(struct i2c1722_link *link, uint8_t val, uint8_t mode)
 	 * round trip): the PCF8574 outputs the bytes one after another, each
 	 * byte takes ~90 us on the bus (> 450 ns Enable pulse, > 37 us execution).
 	 */
-	uint8_t hi = (val & 0xF0) | mode | LCD_BL;
-	uint8_t lo = ((val << 4) & 0xF0) | mode | LCD_BL;
-	uint8_t seq[4] = {hi | LCD_EN, hi, lo | LCD_EN, lo};
+	uint8_t hi = (uint8_t)((val & 0xF0U) | mode | LCD_BL);
+	uint8_t lo = (uint8_t)((((unsigned int)val << 4) & 0xF0U) | mode | LCD_BL);
+	uint8_t seq[4] = {(uint8_t)(hi | LCD_EN), hi, (uint8_t)(lo | LCD_EN), lo};
 
 	return i2c1722_write(link, LCD_BUS, LCD_I2C_ADDR, seq, sizeof(seq));
 }
@@ -109,7 +139,8 @@ int lcd_set_cursor(struct i2c1722_link *link, uint8_t row, uint8_t col)
 	{
 		row = 0;
 	}
-	return lcd_send_cmd(link, 0x80 | (col + row_offsets[row]));
+	return lcd_send_cmd(
+	    link, (uint8_t)(0x80U | ((unsigned int)col + (unsigned int)row_offsets[row])));
 }
 
 /* Schreibt einen String zeichenweise auf das Display */
