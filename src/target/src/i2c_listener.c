@@ -163,10 +163,20 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
     case AVTP_I2C_CODE_CR6: /* read one byte */
     case AVTP_I2C_CODE_CR7: /* read last byte, NACK + STOP */
-        if (!t->read) {
-            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* read byte in the write phase */
+        size_t n = count_reads(requests, num_requests, index);
+
+        /* A read sequence must contain a final CR7 command. */
+        if (n == 0) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR;
             break;
         }
+
+        /* Make sure the requested read fits into the buffer. */
+        if (n > READ_BUF_SIZE) {
+            exc = I2C1722_EXC_NO_BUFFER;
+            break;
+        }
+
         /* First read of this phase: execute the transaction on the bus */
         if (t->read_pos >= t->read_length) {
             size_t n = count_reads(requests, num_requests, index);
