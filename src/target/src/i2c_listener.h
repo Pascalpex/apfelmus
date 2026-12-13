@@ -37,7 +37,7 @@
 
 #ifdef __cplusplus
 extern "C" {
-
+#endif
 /**
  * Executes a list of ACF_I2C requests on the I2C bus (device independent).
  * The bus ID is copied into the responses; everything runs on i2c_dev (bus ID 0).
@@ -57,6 +57,4 @@ size_t i2c_listener_execute(
 
 #ifdef __cplusplus
 }
-#endif
-
 #endif
