@@ -31,6 +31,13 @@
 /*
  * udp_link.c - IEEE 1722 over UDP transport for the remote I2C API (i2c1722_link)
  */
+#define _POSIX_C_SOURCE 200112L
+
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <errno.h>
 #include <netdb.h>
 #include <stdint.h>

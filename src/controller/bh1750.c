@@ -31,6 +31,8 @@
 /*
  * bh1750.c - BH1750 ambient light sensor over the remote I2C API
  */
+#define _DEFAULT_SOURCE
+
 #include <unistd.h>
 
 #include "bh1750.h"

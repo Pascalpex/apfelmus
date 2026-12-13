@@ -27,6 +27,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
+#define _DEFAULT_SOURCE
 
 #include <errno.h>
 #include <unistd.h>
