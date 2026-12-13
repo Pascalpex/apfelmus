@@ -56,6 +56,20 @@ static const uint8_t golden_packet_v1_udp[] = {
     0x00, 0x01, 0x00, 0x42
 };
 
+static const uint8_t golden_packet_v1[] = {
+    0x82, 0x90, 0x00, 0x00,
+    0x12, 0x34, 0x56, 0x78,
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x10, 0x78,
+    0x11, 0x22, 0x33, 0x44,
+    0x55, 0x66, 0x77, 0x88,
+    0x1E, 0x04, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x42
+};
+
 static void test_ntscf_roundtrip_v0(void **state)
 {
     (void)state;
@@ -521,6 +535,71 @@ static void test_golden_vector_v1_udp_decode(void **state)
     );
 }
 
+static void test_golden_vector_v1_encode(void **state)
+{
+    (void)state;
+
+    uint8_t packet[sizeof(golden_packet_v1)] = {0};
+
+    Avtp_I2C_t msg;
+    memset(&msg, 0, sizeof(msg));
+
+    Avtp_I2C_CreateAcfMessage(
+        &msg, AVTP_I2C_CODE_CR1, false, 1, 0, 0, 0x42
+    );
+
+    int packet_len = avtp_ntscf_encode(
+        packet,
+        sizeof(packet),
+        0,
+        AVTPDU_VERSION_1,
+        TEST_STREAM_ID,
+        TEST_SEQ_NUM,
+        (const uint8_t *)&msg,
+        AVTP_I2C_HEADER_LEN
+    );
+
+    assert_int_equal(packet_len, sizeof(golden_packet_v1));
+    assert_memory_equal(
+        packet,
+        golden_packet_v1,
+        sizeof(golden_packet_v1)
+    );
+}
+
+static void test_golden_vector_v1_decode(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int result = avtp_ntscf_decode(
+        golden_packet_v1,
+        sizeof(golden_packet_v1),
+        0,
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(result, 0);
+    assert_int_equal(acf_len, AVTP_I2C_HEADER_LEN);
+    assert_int_equal(seq_num, TEST_SEQ_NUM);
+
+    assert_memory_equal(
+        acf_data,
+        golden_packet_v1 + AVTP_NTSCF_HEADER_LEN_V1,
+        AVTP_I2C_HEADER_LEN
+    );
+
+    assert_int_equal(
+        Avtp_I2C_GetI2CData((Avtp_I2C_t *)acf_data),
+        0x42
+    );
+}
 
 int main(void)
 {
@@ -539,6 +618,8 @@ int main(void)
         cmocka_unit_test(test_golden_vector_v0_udp_decode),
         cmocka_unit_test(test_golden_vector_v1_udp_encode),
         cmocka_unit_test(test_golden_vector_v1_udp_decode),
+        cmocka_unit_test(test_golden_vector_v1_encode),
+        cmocka_unit_test(test_golden_vector_v1_decode),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
