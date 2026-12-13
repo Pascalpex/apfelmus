@@ -14,6 +14,7 @@
 #include "avtp/CommonHeader.h"
 
 #include "avtp_i2c_codes.h" /* AVTP_I2C_CODE_* and AVTP_I2C_EXC_* values */
+#include "avtp_ntscf.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -92,20 +92,42 @@ function(add_dual_test TEST_NAME SOURCE_FILE)
     add_dependencies(unittests ${TEST_NAME} ${TEST_NAME}-cpp)
 endfunction()
 
-# Code under test from src/common
-add_library(i2c1722 STATIC ../src/common/i2c1722.c)
-target_include_directories(i2c1722 PUBLIC ../Open1722/include ../src/common)
 
-# Listener from src/target, built against the fake Zephyr headers in fakes/
-add_library(i2c_listener STATIC ../src/target/src/i2c_listener.c)
-target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../Open1722/include
-                           ../src/common)
+# ============================================================
+# Shared I2C1722 codec
+# ============================================================
 
-# Create dual tests for all modules
-add_dual_test(test_i2c_codes test_i2c_codes.c)
-add_dual_test(test_i2c1722 test_i2c1722.c i2c1722)
+add_library(i2c1722 STATIC
+    ../src/common/i2c1722.c
+    ../src/common/avtp_ntscf.c
+)
 
-# Test the target-side listener on the host with fake Zephyr I2C functions.
+target_include_directories(i2c1722 PUBLIC
+    ../Open1722/include
+    ../src/common
+)
+
+add_dual_test(
+    test_i2c1722
+    test_i2c1722.c
+    i2c1722
+)
+
+
+# ============================================================
+# I2C protocol code tests
+# ============================================================
+
+add_dual_test(
+    test_i2c_codes
+    test_i2c_codes.c
+)
+
+
+# ============================================================
+# Target-side I2C listener tests
+# ============================================================
+
 add_executable(test_i2c_listener
     test_i2c_listener.c
     ../src/target/src/i2c_listener.c
@@ -144,7 +166,51 @@ target_link_options(test_controller_drivers PRIVATE -coverage)
 add_test(NAME test_controller_drivers COMMAND test_controller_drivers)
 add_dependencies(unittests test_controller_drivers)
 
-# # Exercise the real UDP callbacks against a local loopback peer.
+# ============================================================
+# Shared NTSCF and I2C1722 codec
+# ============================================================
+
+target_include_directories(i2c1722 PUBLIC
+    ../Open1722/include
+    ../src/common
+)
+
+# ============================================================
+# Generic AVTP NTSCF codec tests
+# ============================================================
+
+add_executable(test_avtp_ntscf
+    test_avtp_ntscf.c
+    ../src/common/avtp_ntscf.c
+)
+
+target_include_directories(test_avtp_ntscf PRIVATE
+    ../Open1722/include
+    ../src/common
+)
+
+target_link_libraries(test_avtp_ntscf PRIVATE
+    cmocka
+)
+
+target_compile_options(test_avtp_ntscf PRIVATE
+    -coverage
+)
+
+target_link_options(test_avtp_ntscf PRIVATE
+    -coverage
+)
+
+add_test(
+    NAME test_avtp_ntscf
+    COMMAND test_avtp_ntscf
+)
+
+add_dependencies(unittests test_avtp_ntscf)
+# ============================================================
+# Optional UDP link tests (currently disabled)
+# ============================================================
+
 # find_package(Threads REQUIRED)
 # add_executable(test_udp_link
 #     test_udp_link.cpp

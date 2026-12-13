@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <stdint.h>
+#include <stdio.h>
 #if defined(__cplusplus)
 extern "C" {
 #include <cmocka.h>
@@ -297,6 +298,27 @@ static void listener_read_buffer_full(void **state)
     assert_int_equal(fake.calls, 0);
 }
 
+static void listener_read_missing_cr7(void **state)
+{
+    (void)state;
+
+    /* Start a read transaction. */
+    add(AVTP_I2C_CODE_CR1, 0xA1);
+
+    /* Request one read byte, but omit the final CR7. */
+    add(AVTP_I2C_CODE_CR6, 0x00);
+    size_t nrsp = run();
+
+    /* The incomplete read must produce an error. */
+    assert_int_equal(nrsp, 2);
+    expect_rsp(0, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(1, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_SEQUENCE_ERROR);
+
+    /* The physical I2C driver must not have been called. */
+    assert_int_equal(fake.calls, 0);
+}
+
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -314,6 +336,7 @@ int main(void)
         cmocka_unit_test_setup(listener_sequence_error, setup),
         cmocka_unit_test_setup(listener_wrong_bus, setup),
         cmocka_unit_test_setup(listener_unsupported, setup),
+        cmocka_unit_test_setup(listener_read_missing_cr7, setup),
         /* buffer limits */
         cmocka_unit_test_setup(listener_write_buffer_full, setup),
         cmocka_unit_test_setup(listener_read_buffer_full, setup),
