@@ -843,6 +843,47 @@ static void test_decode_truncated_v0_payload(void **state)
         -1);
 }
 
+static void test_encode_invalid_udp_flag(void **state)
+{
+    (void)state;
+
+    uint8_t pdu[128];
+
+    int ret = avtp_ntscf_encode(
+        pdu,
+        sizeof(pdu),
+        2,  /* Invalid UDP flag */
+        AVTPDU_VERSION_0,
+        TEST_STREAM_ID,
+        TEST_SEQ_NUM,
+        test_acf,
+        sizeof(test_acf)
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_decode_invalid_udp_flag(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int ret = avtp_ntscf_decode(
+        golden_packet_v0,
+        sizeof(golden_packet_v0),
+        2,  /* Invalid UDP flag */
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(ret, -1);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -873,6 +914,8 @@ int main(void)
         cmocka_unit_test(test_decode_truncated_v1_payload),
         cmocka_unit_test(test_decode_truncated_v0_udp_payload),
         cmocka_unit_test(test_decode_truncated_v1_udp_payload),
+        cmocka_unit_test(test_encode_invalid_udp_flag),
+        cmocka_unit_test(test_decode_invalid_udp_flag),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -55,7 +55,7 @@ int avtp_to_i2c(
     const uint8_t *acf = NULL;
     size_t remaining = 0;
 
-    if (msgs == NULL || seq_num == NULL)
+    if (msgs == NULL || seq_num == NULL || max_msgs == 0)
     {
         return -1;
     }
@@ -233,7 +233,7 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
         {
             return rx_len < 0 ? rx_len : -EIO;
         }
-        
+
         if ((size_t)rx_len > sizeof(pdu))
         {
             return -EMSGSIZE;

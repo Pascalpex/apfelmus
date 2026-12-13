@@ -2,11 +2,12 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <limits.h>
+#include <string.h>
 
 #include "avtp_ntscf.h"
 #include "avtp/acf/Ntscf.h"
 #include "avtp/Udp.h"
-#include <string.h>
+
 
 
 /*
@@ -26,8 +27,8 @@ int avtp_ntscf_encode(
 {
     size_t offset = use_udp ? AVTP_UDP_HEADER_LEN : 0;
 
-    if (ntscf_version != AVTPDU_VERSION_0 &&
-    ntscf_version != AVTPDU_VERSION_1)
+    if ((use_udp != 0 && use_udp != 1) || (ntscf_version != AVTPDU_VERSION_0 &&
+    ntscf_version != AVTPDU_VERSION_1))
     {
         return -1;
     }
@@ -84,7 +85,10 @@ int avtp_ntscf_encode(
 /*
  * Decode an NTSCF AVTP PDU.
  *
- * Returns a pointer to the ACF payload inside the original PDU.
+ * On success, acf_data points to the ACF payload inside the
+ * original PDU. The caller must keep the PDU buffer valid.
+ *
+ * Returns 0 on success, or -1 on failure.
  * No I2C-specific processing is performed here.
  */
 int avtp_ntscf_decode(
@@ -102,6 +106,7 @@ int avtp_ntscf_decode(
         acf_data == NULL ||
         acf_len == NULL ||
         seq_num == NULL ||
+        (use_udp != 0 && use_udp != 1) ||
         pdu_length < offset)
     {
         return -1;

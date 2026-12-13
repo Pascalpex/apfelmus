@@ -166,14 +166,6 @@ target_link_options(test_controller_drivers PRIVATE -coverage)
 add_test(NAME test_controller_drivers COMMAND test_controller_drivers)
 add_dependencies(unittests test_controller_drivers)
 
-# ============================================================
-# Shared NTSCF and I2C1722 codec
-# ============================================================
-
-target_include_directories(i2c1722 PUBLIC
-    ../Open1722/include
-    ../src/common
-)
 
 # ============================================================
 # Generic AVTP NTSCF codec tests
