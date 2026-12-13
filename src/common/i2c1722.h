@@ -112,6 +112,15 @@ int i2c1722_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
 int i2c1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                        const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen);
 
+/*
+ * Parses an ACF-I2C response.
+ * rdata must be NULL when rlen is zero.
+ * Returns 0 on success, -1 on invalid or incomplete response.
+ */
+int parse_response(const Avtp_I2C_t *rsp, int n,
+                   uint8_t expected_txn, uint16_t expected_bus_id,
+                   uint8_t *rdata, size_t rlen);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,3 +1,4 @@
+
 #
 # Copyright (c) 2024, COVESA
 #
@@ -21,8 +22,8 @@
 # DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
 # SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 # CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-# OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+# OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+# USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
@@ -37,32 +38,29 @@ set(CMAKE_C_STANDARD_REQUIRED TRUE)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS "ON")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wfatal-errors)
 
 enable_testing()
+include(CTest)
+
 add_custom_target(unittests)
 
-include(CTest)
+# Find CMocka
 find_package(cmocka 1.1.0 QUIET)
 
-if (NOT cmocka_FOUND)
-  message(STATUS "cmocka not found, tests will not be built")
-  return()
+if(NOT cmocka_FOUND)
+    message(STATUS "cmocka not found, tests will not be built")
+    return()
 endif()
 
-# Function to create dual tests (C and C++ compilation) for the same source file
+# Function to create dual tests (C and C++ compilation)
 function(add_dual_test TEST_NAME SOURCE_FILE)
-    # Parse additional arguments for extra libraries
     set(EXTRA_LIBS ${ARGN})
     set(BASE_LIBS cmocka ${EXTRA_LIBS})
 
-    # Alignment guard: flag pointer casts that increase the required alignment
-    # (e.g. uint8_t* to uint32_t*), which fault on strict-alignment targets.
-    # On GCC, -Werror=cast-align must precede -Wcast-align=strict or the level
-    # assignment downgrades the error back to a warning. Clang's -Wcast-align
-    # already warns on every target.
+    # Alignment checks
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         set(CAST_ALIGN_FLAGS -Werror=cast-align -Wcast-align=strict)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -73,58 +71,122 @@ function(add_dual_test TEST_NAME SOURCE_FILE)
 
     # C version
     add_executable(${TEST_NAME} ${SOURCE_FILE})
-    target_link_libraries(${TEST_NAME} ${BASE_LIBS})
-    target_include_directories(${TEST_NAME} PUBLIC ../Open1722/include ../src/common)
-    target_compile_options(${TEST_NAME} PRIVATE -coverage ${CAST_ALIGN_FLAGS})
+
+    target_link_libraries(${TEST_NAME} PRIVATE ${BASE_LIBS})
+
+    target_include_directories(${TEST_NAME} PRIVATE
+        ../Open1722/include
+        ../src/common
+    )
+
+    target_compile_options(${TEST_NAME} PRIVATE
+        -coverage
+        ${CAST_ALIGN_FLAGS}
+    )
+
     target_link_options(${TEST_NAME} PRIVATE -coverage)
+
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
-    # C++ version (compile same source file as C++)
-    set_source_files_properties(${SOURCE_FILE} PROPERTIES LANGUAGE CXX)
+    # C++ version
     add_executable(${TEST_NAME}-cpp ${SOURCE_FILE})
-    target_link_libraries(${TEST_NAME}-cpp ${BASE_LIBS})
-    target_include_directories(${TEST_NAME}-cpp PUBLIC ../Open1722/include ../src/common)
-    target_compile_options(${TEST_NAME}-cpp PRIVATE -coverage ${CAST_ALIGN_FLAGS})
+
+    set_source_files_properties(${SOURCE_FILE} PROPERTIES LANGUAGE CXX)
+
+    target_link_libraries(${TEST_NAME}-cpp PRIVATE ${BASE_LIBS})
+
+    target_include_directories(${TEST_NAME}-cpp PRIVATE
+        ../Open1722/include
+        ../src/common
+    )
+
+    target_compile_options(${TEST_NAME}-cpp PRIVATE
+        -coverage
+        ${CAST_ALIGN_FLAGS}
+    )
+
     target_link_options(${TEST_NAME}-cpp PRIVATE -coverage)
+
     add_test(NAME ${TEST_NAME}-cpp COMMAND ${TEST_NAME}-cpp)
 
-    # Automatically add both targets to unittests dependencies
+    # Add both targets to the unittests target
     add_dependencies(unittests ${TEST_NAME} ${TEST_NAME}-cpp)
 endfunction()
 
-# Code under test from src/common
-add_library(i2c1722 STATIC ../src/common/i2c1722.c)
-target_include_directories(i2c1722 PUBLIC ../Open1722/include ../src/common)
 
-# Listener from src/target, built against the fake Zephyr headers in fakes/
-add_library(i2c_listener STATIC ../src/target/src/i2c_listener.c)
-target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../Open1722/include
-                           ../src/common)
+# ============================================================
+# Shared I2C1722 codec
+# ============================================================
 
-# Create dual tests for all modules
-add_dual_test(test_i2c_codes test_i2c_codes.c)
-add_dual_test(test_i2c1722 test_i2c1722.c i2c1722)
+add_library(i2c1722 STATIC
+    ../src/common/i2c1722.c
+)
 
-# Test the target-side listener on the host with fake Zephyr I2C functions.
+target_include_directories(i2c1722 PUBLIC
+    ../Open1722/include
+    ../src/common
+)
+
+add_dual_test(
+    test_i2c1722
+    test_i2c1722.c
+    i2c1722
+)
+
+
+# ============================================================
+# I2C protocol code tests
+# ============================================================
+
+add_dual_test(
+    test_i2c_codes
+    test_i2c_codes.c
+)
+
+
+# ============================================================
+# Target-side I2C listener tests
+# ============================================================
+
 add_executable(test_i2c_listener
     test_i2c_listener.c
     ../src/target/src/i2c_listener.c
 )
+
 target_include_directories(test_i2c_listener BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/fakes
 )
+
 target_include_directories(test_i2c_listener PRIVATE
     ../Open1722/include
     ../src/common
     ../src/target/src
 )
-target_link_libraries(test_i2c_listener PRIVATE cmocka)
-target_compile_options(test_i2c_listener PRIVATE -coverage)
-target_link_options(test_i2c_listener PRIVATE -coverage)
-add_test(NAME test_i2c_listener COMMAND test_i2c_listener)
+
+target_link_libraries(test_i2c_listener PRIVATE
+    cmocka
+)
+
+target_compile_options(test_i2c_listener PRIVATE
+    -coverage
+)
+
+target_link_options(test_i2c_listener PRIVATE
+    -coverage
+)
+
+add_test(
+    NAME test_i2c_listener
+    COMMAND test_i2c_listener
+)
+
 add_dependencies(unittests test_i2c_listener)
 
-# Test controller peripheral drivers with a mocked remote-I2C API.
+
+# ============================================================
+# Controller peripheral driver tests
+# ============================================================
+
 add_executable(test_controller_drivers
     test_controller_drivers.c
     ../src/controller/bh1750.c
@@ -133,33 +195,58 @@ add_executable(test_controller_drivers
     ../src/controller/oled.c
     ../src/controller/display.c
 )
+
 target_include_directories(test_controller_drivers PRIVATE
     ../Open1722/include
     ../src/common
     ../src/controller
 )
-target_link_libraries(test_controller_drivers PRIVATE cmocka)
-target_compile_options(test_controller_drivers PRIVATE -coverage)
-target_link_options(test_controller_drivers PRIVATE -coverage)
-add_test(NAME test_controller_drivers COMMAND test_controller_drivers)
+
+target_link_libraries(test_controller_drivers PRIVATE
+    cmocka
+)
+
+target_compile_options(test_controller_drivers PRIVATE
+    -coverage
+)
+
+target_link_options(test_controller_drivers PRIVATE
+    -coverage
+)
+
+add_test(
+    NAME test_controller_drivers
+    COMMAND test_controller_drivers
+)
+
 add_dependencies(unittests test_controller_drivers)
 
-# # Exercise the real UDP callbacks against a local loopback peer.
+
+# ============================================================
+# Optional UDP link tests (currently disabled)
+# ============================================================
+
 # find_package(Threads REQUIRED)
+#
 # add_executable(test_udp_link
 #     test_udp_link.cpp
 #     ../src/controller/udp_link.c
 # )
+#
 # target_include_directories(test_udp_link PRIVATE
 #     ../Open1722/include
 #     ../src/common
 #     ../src/controller
 # )
+#
 # target_link_libraries(test_udp_link PRIVATE Threads::Threads)
+#
 # add_test(NAME test_udp_link COMMAND test_udp_link)
+#
 # set_tests_properties(test_udp_link PROPERTIES
 #     DISABLED TRUE
 #     RUN_SERIAL TRUE
 #     TIMEOUT 10
 # )
+#
 # add_dependencies(unittests test_udp_link)

@@ -25,7 +25,7 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_versio
     // 1. UDP encapsulation header
     if (use_udp)
     {
-        //initialize the UDP encapsulation header and the encapsulation sequence number
+        // initialize the UDP encapsulation header and the encapsulation sequence number
         Avtp_Udp_Init((Avtp_Udp_t *)pdu);
         Avtp_Udp_SetEncapsulationSeqNo((Avtp_Udp_t *)pdu, seq_num);
     }
@@ -49,7 +49,7 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_versio
 int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t stream_id,
                 Avtp_I2C_t *msgs, uint8_t max_msgs, uint32_t *seq_num)
 {
-    //parsing starts after the UDP header if use_udp is true, otherwise it starts at the beginning of the PDU
+    // parsing starts after the UDP header if use_udp is true, otherwise it starts at the beginning of the PDU
     size_t offset = use_udp ? AVTP_UDP_HEADER_LEN : 0;
 
     // Checks mandatory pointers and the minimum length
@@ -65,9 +65,9 @@ int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t str
     {
         return -1;
     }
-    *seq_num = Avtp_Ntscf_GetSequenceNum(ntscf); //extracts the sequence number from the NTSCF header
+    *seq_num = Avtp_Ntscf_GetSequenceNum(ntscf); // extracts the sequence number from the NTSCF header
 
-    //ACF payload
+    // ACF payload
     const uint8_t *acf = (const uint8_t *)ntscf + Avtp_Ntscf_GetHeaderLen(ntscf);
     size_t remaining = Avtp_Ntscf_GetNtscfDataLength(ntscf);
     uint8_t n = 0;
@@ -151,24 +151,127 @@ static int build_write_read(Avtp_I2C_t *msgs, uint8_t txn, uint16_t bus_id, uint
     return (int)n;
 }
 
-/* Returns 0 if no response is TR1 and exactly rlen TR3 bytes were collected, -1 otherwise. */
-static int parse_response(const Avtp_I2C_t *rsp, int n, uint8_t *rdata, size_t rlen)
+
+/*
+ * Parses an ACF-I2C response.
+ *
+ * Write-only operation (rlen == 0):
+ *   - One or more TR2 acknowledgements
+ *   - Followed by exactly one TR5 STOP confirmation
+ *
+ * Read or combined write/read operation (rlen > 0):
+ *   - Zero or more TR2 acknowledgements
+ *   - Followed by exactly rlen TR3 data responses
+ *   - No TR5 is expected
+ *
+ * Returns 0 on success, -1 otherwise.
+ */
+int parse_response(const Avtp_I2C_t *rsp, int n,
+                   uint8_t expected_txn, uint16_t expected_bus_id,
+                   uint8_t *rdata, size_t rlen)
 {
     size_t got = 0;
+    bool read_started = false;
+    bool stop_received = false;
 
-    for (int i = 0; i < n; i++)
-    {
+    /* Validate input parameters. */
+    if (rsp == NULL || n <= 0 || n > I2C1722_MAX_MSGS) {
+        return -1;
+    }
+
+    /* Read buffer and length must either both be provided or both absent. */
+    if ((rdata == NULL && rlen != 0) ||
+        (rdata != NULL && rlen == 0) ||
+        rlen > I2C1722_MAX_MSGS) {
+        return -1;
+    }
+
+    /* Store data temporarily so failed responses do not modify rdata. */
+    uint8_t temp[I2C1722_MAX_MSGS];
+
+    for (int i = 0; i < n; i++) {
         uint8_t code = Avtp_I2C_GetI2CCode(&rsp[i]);
-        if (code == AVTP_I2C_CODE_TR1)
-        {
+
+        /* Check transaction number. */
+        if (Avtp_I2C_GetTransactionNum(&rsp[i]) != expected_txn) {
             return -1;
         }
-        if (code == AVTP_I2C_CODE_TR3 && got < rlen)
-        {
-            rdata[got++] = Avtp_I2C_GetI2CData(&rsp[i]);
+
+        /* Check I2C bus ID. */
+        if (Avtp_I2C_GetI2CBusId(&rsp[i]) != expected_bus_id) {
+            return -1;
+        }
+
+        /* Check exception code. */
+        if (Avtp_I2C_GetExceptionCode(&rsp[i]) != AVTP_I2C_EXC_NONE) {
+            return -1;
+        }
+
+        /* No messages are allowed after STOP. */
+        if (stop_received) {
+            return -1;
+        }
+
+        switch (code) {
+        case AVTP_I2C_CODE_TR1:
+            /* Target reported an error. */
+            return -1;
+
+        case AVTP_I2C_CODE_TR2:
+            /*
+             * Acknowledgement.
+             * TR2 is allowed before read data starts,
+             * including for combined write/read operations.
+             */
+            if (read_started) {
+                return -1;
+            }
+            break;
+
+        case AVTP_I2C_CODE_TR3:
+            /* Read data is only valid if a read was requested. */
+            if (rlen == 0 || got >= rlen) {
+                return -1;
+            }
+
+            read_started = true;
+            temp[got++] = Avtp_I2C_GetI2CData(&rsp[i]);
+            break;
+
+        case AVTP_I2C_CODE_TR5:
+            /* STOP confirmation is expected only for write-only. */
+            if (rlen > 0) {
+                return -1;
+            }
+
+            stop_received = true;
+            break;
+
+        default:
+            /* Unsupported response code. */
+            return -1;
         }
     }
-    return got == rlen ? 0 : -1;
+
+    /* Validate that the complete response was received. */
+    if (rlen == 0) {
+        /* Write-only: TR5 must have been received. */
+        if (!stop_received) {
+            return -1;
+        }
+    } else {
+        /* Read or combined write/read: exactly rlen TR3 messages. */
+        if (got != rlen) {
+            return -1;
+        }
+    }
+
+    /* Copy data only after the complete response has been validated. */
+    if (rlen > 0) {
+        memcpy(rdata, temp, rlen);
+    }
+
+    return 0;
 }
 
 /*
@@ -183,11 +286,21 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     uint8_t pdu[I2C1722_PDU_SIZE(I2C1722_MAX_MSGS)];
     Avtp_I2C_t rsp[I2C1722_MAX_MSGS];
 
-    if (nreq < 0)
+    // Check whether the request contains valid messages.
+    if (req == NULL || nreq <= 0)
     {
-        return -EINVAL; /* transaction does not fit into one frame */
+        return -EINVAL;
     }
+
+    // Check whether the transaction fits into one frame.
+    if (nreq > I2C1722_MAX_MSGS)
+    {
+        return -EINVAL;
+    }
+
+    // Get the transaction number and I2C bus ID from the request.
     uint8_t txn = Avtp_I2C_GetTransactionNum(&req[0]);
+    uint16_t bus_id = Avtp_I2C_GetI2CBusId(&req[0]);
 
     int len = i2c_to_avtp(pdu, sizeof(pdu), link->use_udp, AVTPDU_VERSION_0,
                           I2C1722_CONTROLLER_STREAM_ID, link->seq++, req, (uint8_t)nreq);
@@ -195,12 +308,15 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     {
         return -EINVAL;
     }
+
+    // Send the encoded request to the target.
     int ret = link->send(link->ctx, pdu, (size_t)len);
     if (ret < 0)
     {
         return ret;
     }
 
+    // Wait for a response belonging to this transaction.
     for (;;)
     {
         int rx_len = link->recv(link->ctx, pdu, sizeof(pdu));
@@ -210,13 +326,21 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
         }
 
         uint32_t rsp_seq;
-        int m = avtp_to_i2c(pdu, (size_t)rx_len, link->use_udp, I2C1722_TARGET_STREAM_ID, rsp,
+
+        int m = avtp_to_i2c(pdu, (size_t)rx_len, link->use_udp,
+                            I2C1722_TARGET_STREAM_ID, rsp,
                             I2C1722_MAX_MSGS, &rsp_seq);
+
         if (m > 0 && Avtp_I2C_GetTransactionNum(&rsp[0]) == txn)
         {
-            return parse_response(rsp, m, rdata, rlen) == 0 ? 0 : -EIO;
+            // Parse the response and check its transaction number,
+            // bus ID, exception codes, and returned data.
+            return parse_response(rsp, m, txn, bus_id, rdata, rlen) == 0
+                       ? 0
+                       : -EIO;
         }
-        /* invalid frame or answer to another transaction: keep waiting */
+
+        // Invalid frame or response to another transaction: keep waiting.
     }
 }
 

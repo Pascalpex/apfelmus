@@ -19,7 +19,8 @@ extern "C" {
 #include "i2c1722.h"
 #include "avtp_i2c_codes.h"
 
-#define MAX_MSGS 4
+
+#define MAX_MSGS 8
 
 static void create_msg(Avtp_I2C_t *msg, uint8_t code, uint8_t txn, uint8_t data)
 {
@@ -177,6 +178,427 @@ static void i2c1722_unpack_other_acf_type(void **state)
         avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq), -1);
 }
 
+
+
+/* ---------------------------------------------------------
+ * Tests for parse_response()
+ * --------------------------------------------------------- */
+
+#define TEST_TXN       7
+#define TEST_BUS_ID    3
+#define TEST_READ_LEN  2
+
+static Avtp_I2C_t response[MAX_MSGS];
+
+/* Create one ACF-I2C response message. */
+static void create_response_msg(int index,
+                                uint8_t code,
+                                uint8_t txn,
+                                uint16_t bus_id,
+                                uint8_t exception,
+                                uint8_t data)
+{
+    Avtp_I2C_CreateAcfMessage(
+        &response[index],
+        code,
+        false,
+        txn,
+        0,
+        exception,
+        data
+    );
+
+    Avtp_I2C_SetI2CBusId(&response[index], bus_id);
+}
+
+/*
+ * Prepare a valid combined write/read response:
+ *
+ * TR2: CR1 acknowledged
+ * TR2: write data acknowledged
+ * TR2: read address acknowledged
+ * TR3: first read byte
+ * TR3: second read byte
+ *
+ * This represents the response pattern used by a combined
+ * write/read operation, such as a FRAM memory read.
+ */
+static void create_valid_response(void)
+{
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(2, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(3, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0xA5);
+
+    create_response_msg(4, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0x5A);
+}
+
+/* 1. Combined write/read response succeeds. */
+static void parse_response_success(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    int ret = parse_response(response, 5, TEST_TXN,
+                             TEST_BUS_ID, rdata, TEST_READ_LEN);
+
+    assert_int_equal(ret, 0);
+    assert_int_equal(rdata[0], 0xA5);
+    assert_int_equal(rdata[1], 0x5A);
+}
+
+/* 2. Write-only response succeeds with TR2 followed by TR5. */
+static void parse_response_write_success(void **state)
+{
+    (void)state;
+
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(2, AVTP_I2C_CODE_TR5,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    assert_int_equal(
+        parse_response(response, 3, TEST_TXN,
+                       TEST_BUS_ID, NULL, 0),
+        0
+    );
+}
+
+/* 3. Pure read response succeeds without TR5. */
+static void parse_response_pure_read_success(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0xA5);
+
+    create_response_msg(2, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0x5A);
+
+    assert_int_equal(
+        parse_response(response, 3, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        0
+    );
+
+    assert_int_equal(rdata[0], 0xA5);
+    assert_int_equal(rdata[1], 0x5A);
+}
+
+/* 4. Wrong transaction number is rejected. */
+static void parse_response_wrong_transaction(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    Avtp_I2C_SetTransactionNum(&response[0], TEST_TXN + 1);
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 5. Wrong I2C bus ID is rejected. */
+static void parse_response_wrong_bus(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    Avtp_I2C_SetI2CBusId(&response[0], TEST_BUS_ID + 1);
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 6. An I2C exception is rejected. */
+static void parse_response_exception(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    Avtp_I2C_SetExceptionCode(&response[0], 1);
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 7. TR1 error response is rejected. */
+static void parse_response_tr1_error(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    Avtp_I2C_SetI2CCode(&response[0], AVTP_I2C_CODE_TR1);
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 8. More TR3 data bytes than requested are rejected. */
+static void parse_response_too_many_bytes(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    create_response_msg(5, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0x33);
+
+    assert_int_equal(
+        parse_response(response, 6, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 9. Too few TR3 data bytes are rejected. */
+static void parse_response_too_few_bytes(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    assert_int_equal(
+        parse_response(response, 4, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 10. TR2 after read data has started is rejected. */
+static void parse_response_tr2_after_read_started(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0xA5);
+
+    create_response_msg(2, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(3, AVTP_I2C_CODE_TR3,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0x5A);
+
+    assert_int_equal(
+        parse_response(response, 4, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 11. A write response without TR5 is rejected. */
+static void parse_response_write_missing_stop(void **state)
+{
+    (void)state;
+
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    assert_int_equal(
+        parse_response(response, 2, TEST_TXN,
+                       TEST_BUS_ID, NULL, 0),
+        -1
+    );
+}
+
+/* 12. Messages after a write STOP confirmation are rejected. */
+static void parse_response_message_after_stop(void **state)
+{
+    (void)state;
+
+    memset(response, 0, sizeof(response));
+
+    create_response_msg(0, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(1, AVTP_I2C_CODE_TR5,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    create_response_msg(2, AVTP_I2C_CODE_TR2,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    assert_int_equal(
+        parse_response(response, 3, TEST_TXN,
+                       TEST_BUS_ID, NULL, 0),
+        -1
+    );
+}
+
+/* 13. TR5 is not accepted for a read operation. */
+static void parse_response_read_with_tr5(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    create_response_msg(5, AVTP_I2C_CODE_TR5,
+                        TEST_TXN, TEST_BUS_ID,
+                        AVTP_I2C_EXC_NONE, 0);
+
+    assert_int_equal(
+        parse_response(response, 6, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+}
+
+/* 14. Invalid input parameters are rejected. */
+static void parse_response_invalid_parameters(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0};
+
+    create_valid_response();
+
+    assert_int_equal(
+        parse_response(NULL, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, NULL, TEST_READ_LEN),
+        -1
+    );
+
+    assert_int_equal(
+        parse_response(response, 0, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, 0),
+        -1
+    );
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, NULL, 1),
+        -1
+    );
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, I2C1722_MAX_MSGS + 1),
+        -1
+    );
+}
+
+/* 15. Output data remains unchanged if validation fails. */
+static void parse_response_preserves_data_on_failure(void **state)
+{
+    (void)state;
+
+    uint8_t rdata[TEST_READ_LEN] = {0x11, 0x22};
+
+    create_valid_response();
+
+    Avtp_I2C_SetExceptionCode(&response[0], 1);
+
+    assert_int_equal(
+        parse_response(response, 5, TEST_TXN,
+                       TEST_BUS_ID, rdata, TEST_READ_LEN),
+        -1
+    );
+
+    assert_int_equal(rdata[0], 0x11);
+    assert_int_equal(rdata[1], 0x22);
+}
+
+
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -184,10 +606,28 @@ int main(void)
         cmocka_unit_test(i2c1722_wire_format),
         cmocka_unit_test(i2c1722_round_trip),
         cmocka_unit_test(i2c1722_round_trip_v1),
+
         /* invalid input and frames */
         cmocka_unit_test(i2c1722_pack_invalid),
         cmocka_unit_test(i2c1722_unpack_invalid),
         cmocka_unit_test(i2c1722_unpack_other_acf_type),
+
+        /* Response parsing */
+        cmocka_unit_test(parse_response_success),
+        cmocka_unit_test(parse_response_write_success),
+        cmocka_unit_test(parse_response_pure_read_success),
+        cmocka_unit_test(parse_response_wrong_transaction),
+        cmocka_unit_test(parse_response_wrong_bus),
+        cmocka_unit_test(parse_response_exception),
+        cmocka_unit_test(parse_response_tr1_error),
+        cmocka_unit_test(parse_response_too_many_bytes),
+        cmocka_unit_test(parse_response_too_few_bytes),
+        cmocka_unit_test(parse_response_tr2_after_read_started),
+        cmocka_unit_test(parse_response_write_missing_stop),
+        cmocka_unit_test(parse_response_message_after_stop),
+        cmocka_unit_test(parse_response_read_with_tr5),
+        cmocka_unit_test(parse_response_invalid_parameters),
+        cmocka_unit_test(parse_response_preserves_data_on_failure),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
