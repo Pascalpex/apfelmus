@@ -601,6 +601,248 @@ static void test_golden_vector_v1_decode(void **state)
     );
 }
 
+static void test_encode_zero_length_acf(void **state)
+{
+    (void)state;
+
+    uint8_t pdu[128];
+    const uint8_t acf[] = {0x42};
+
+    int ret = avtp_ntscf_encode(
+        pdu, sizeof(pdu), 0,
+        AVTPDU_VERSION_0,
+        TEST_STREAM_ID, TEST_SEQ_NUM,
+        acf, 0
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_encode_exact_fit_buffer(void **state)
+{
+    (void)state;
+
+    uint8_t pdu[sizeof(golden_packet_v0)] = {0};
+
+    Avtp_I2C_t msg;
+    memset(&msg, 0, sizeof(msg));
+
+    Avtp_I2C_CreateAcfMessage(
+        &msg, AVTP_I2C_CODE_CR1, false, 1, 0, 0, 0x42
+    );
+
+    int ret = avtp_ntscf_encode(
+        pdu, sizeof(pdu), 0,
+        AVTPDU_VERSION_0,
+        TEST_STREAM_ID, TEST_SEQ_NUM,
+        (const uint8_t *)&msg,
+        AVTP_I2C_HEADER_LEN
+    );
+
+    assert_int_equal(ret, sizeof(golden_packet_v0));
+    assert_memory_equal(pdu, golden_packet_v0, sizeof(golden_packet_v0));
+}
+
+static void test_decode_null_output_pointers(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v0, sizeof(golden_packet_v0),
+            0, TEST_STREAM_ID,
+            NULL, &acf_len, &seq_num
+        ),
+        -1
+    );
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v0, sizeof(golden_packet_v0),
+            0, TEST_STREAM_ID,
+            &acf_data, NULL, &seq_num
+        ),
+        -1
+    );
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v0, sizeof(golden_packet_v0),
+            0, TEST_STREAM_ID,
+            &acf_data, &acf_len, NULL
+        ),
+        -1
+    );
+}
+
+static void test_decode_short_v0_header(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int ret = avtp_ntscf_decode(
+        golden_packet_v0,
+        AVTP_NTSCF_HEADER_LEN_V0 - 1,
+        0,
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_decode_short_v1_header(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int ret = avtp_ntscf_decode(
+        golden_packet_v1,
+        AVTP_NTSCF_HEADER_LEN_V1 - 1,
+        0,
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_decode_short_udp_header(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int ret = avtp_ntscf_decode(
+        golden_packet_v0_udp,
+        AVTP_UDP_HEADER_LEN - 1,
+        1,
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_decode_short_udp_v1_header(void **state)
+{
+    (void)state;
+
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    int ret = avtp_ntscf_decode(
+        golden_packet_v1_udp,
+        AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V1 - 1,
+        1,
+        TEST_STREAM_ID,
+        &acf_data,
+        &acf_len,
+        &seq_num
+    );
+
+    assert_int_equal(ret, -1);
+}
+
+static void test_decode_truncated_v1_payload(void **state)
+{
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    (void)state;
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v1,
+            sizeof(golden_packet_v1) - 1,
+            0,
+            TEST_STREAM_ID,
+            &acf_data,
+            &acf_len,
+            &seq_num),
+        -1);
+}
+
+static void test_decode_truncated_v0_udp_payload(void **state)
+{
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    (void)state;
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v0_udp,
+            sizeof(golden_packet_v0_udp) - 1,
+            1,
+            TEST_STREAM_ID,
+            &acf_data,
+            &acf_len,
+            &seq_num),
+        -1);
+}
+
+static void test_decode_truncated_v1_udp_payload(void **state)
+{
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    (void)state;
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v1_udp,
+            sizeof(golden_packet_v1_udp) - 1,
+            1,
+            TEST_STREAM_ID,
+            &acf_data,
+            &acf_len,
+            &seq_num),
+        -1);
+}
+
+static void test_decode_truncated_v0_payload(void **state)
+{
+    const uint8_t *acf_data = NULL;
+    size_t acf_len = 0;
+    uint32_t seq_num = 0;
+
+    (void)state;
+
+    assert_int_equal(
+        avtp_ntscf_decode(
+            golden_packet_v0,
+            sizeof(golden_packet_v0) - 1,
+            0,
+            TEST_STREAM_ID,
+            &acf_data,
+            &acf_len,
+            &seq_num),
+        -1);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -620,6 +862,17 @@ int main(void)
         cmocka_unit_test(test_golden_vector_v1_udp_decode),
         cmocka_unit_test(test_golden_vector_v1_encode),
         cmocka_unit_test(test_golden_vector_v1_decode),
+        cmocka_unit_test(test_encode_zero_length_acf),
+        cmocka_unit_test(test_encode_exact_fit_buffer),
+        cmocka_unit_test(test_decode_null_output_pointers),
+        cmocka_unit_test(test_decode_short_v0_header),
+        cmocka_unit_test(test_decode_short_v1_header),
+        cmocka_unit_test(test_decode_short_udp_header),
+        cmocka_unit_test(test_decode_short_udp_v1_header),
+        cmocka_unit_test(test_decode_truncated_v0_payload),
+        cmocka_unit_test(test_decode_truncated_v1_payload),
+        cmocka_unit_test(test_decode_truncated_v0_udp_payload),
+        cmocka_unit_test(test_decode_truncated_v1_udp_payload),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

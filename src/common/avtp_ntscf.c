@@ -1,11 +1,13 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <limits.h>
 
 #include "avtp_ntscf.h"
 #include "avtp/acf/Ntscf.h"
 #include "avtp/Udp.h"
 #include <string.h>
+
 
 /*
  * Encode an ACF payload into an NTSCF AVTP PDU.
@@ -44,7 +46,8 @@ int avtp_ntscf_encode(
         acf_len == 0 ||
         acf_len > max_acf_len ||
         pdu_size < offset + cf_header_len ||
-        acf_len > pdu_size - offset - cf_header_len)
+        acf_len > pdu_size - offset - cf_header_len ||
+        offset + cf_header_len + acf_len > INT_MAX)
     {
         return -1;
     }

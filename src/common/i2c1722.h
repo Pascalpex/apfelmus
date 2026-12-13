@@ -82,7 +82,7 @@ int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t str
 struct i2c1722_link {
     /* Sends one frame. Returns 0 or a negative errno. */
     int (*send)(void *ctx, const uint8_t *pdu, size_t len);
-    /* Receives one frame. Returns its length, -ETIMEDOUT if nothing arrived, or a negative errno. */
+    /* Receives one frame. Returns its positive length, or a negative errno. */
     int (*recv)(void *ctx, uint8_t *pdu, size_t max_len);
     void *ctx;       /* passed to send/recv, e.g. the socket fd */
     int use_udp;     /* non-zero: frames carry the 1722 UDP encapsulation header */

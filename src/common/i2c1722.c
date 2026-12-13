@@ -125,7 +125,7 @@ static int build_write(Avtp_I2C_t *msgs, uint8_t txn, uint16_t bus_id, uint8_t a
 {
     size_t n = 0;
 
-    if (len + 2 > I2C1722_MAX_MSGS)
+    if (len > I2C1722_MAX_MSGS - 2)
     {
         return -1;
     }
@@ -148,7 +148,9 @@ static int build_write_read(Avtp_I2C_t *msgs, uint8_t txn, uint16_t bus_id, uint
 {
     size_t n = 0;
 
-    if (rlen == 0 || wlen + rlen + 2 > I2C1722_MAX_MSGS)
+    if (rlen == 0 ||
+        wlen > I2C1722_MAX_MSGS - 2 ||
+        rlen > I2C1722_MAX_MSGS - 2 - wlen)
     {
         return -1;
     }
@@ -205,10 +207,11 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     uint8_t pdu[I2C1722_PDU_SIZE(I2C1722_MAX_MSGS)];
     Avtp_I2C_t rsp[I2C1722_MAX_MSGS];
 
-    if (nreq < 0)
+    if (link == NULL || req == NULL || nreq <= 0 || (rlen > 0 && rdata == NULL) || link->send == NULL || link->recv == NULL)
     {
-        return -EINVAL; /* transaction does not fit into one frame */
+        return -EINVAL;
     }
+
     uint8_t txn = Avtp_I2C_GetTransactionNum(&req[0]);
 
     int len = i2c_to_avtp(pdu, sizeof(pdu), link->use_udp, AVTPDU_VERSION_0,
@@ -226,9 +229,14 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     for (;;)
     {
         int rx_len = link->recv(link->ctx, pdu, sizeof(pdu));
-        if (rx_len < 0)
+        if (rx_len <= 0)
         {
-            return rx_len;
+            return rx_len < 0 ? rx_len : -EIO;
+        }
+        
+        if ((size_t)rx_len > sizeof(pdu))
+        {
+            return -EMSGSIZE;
         }
 
         uint32_t rsp_seq;
@@ -245,8 +253,21 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
 int i2c1722_write(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                   const uint8_t *buf, size_t len)
 {
+    if (link == NULL || (len > 0 && buf == NULL))
+    {
+        return -EINVAL;
+    }
+
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
-    int n = build_write(req, ++link->txn, bus_id, addr, buf, len);
+    uint8_t txn = link->txn + 1;
+
+    int n = build_write(req, txn, bus_id, addr, buf, len);
+    if (n < 0)
+    {
+        return -EINVAL;
+    }
+
+    link->txn = txn;
     return request(link, req, n, NULL, 0);
 }
 
@@ -259,7 +280,22 @@ int i2c1722_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
 int i2c1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                        const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen)
 {
+    if (link == NULL ||
+        (wlen > 0 && wbuf == NULL) ||
+        (rlen > 0 && rbuf == NULL))
+    {
+        return -EINVAL;
+    }
+
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
-    int n = build_write_read(req, ++link->txn, bus_id, addr, wbuf, wlen, rlen);
+    uint8_t txn = link->txn + 1;
+
+    int n = build_write_read(req, txn, bus_id, addr, wbuf, wlen, rlen);
+    if (n < 0)
+    {
+        return -EINVAL;
+    }
+
+    link->txn = txn;
     return request(link, req, n, rbuf, rlen);
 }
