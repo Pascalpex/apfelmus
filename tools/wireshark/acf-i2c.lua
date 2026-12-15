@@ -1,11 +1,13 @@
 --
--- Wireshark dissector for the ACF_I2C and ACF_I2C_BRIEF messages of IEEE 1722-2025
--- (9.4.16, 9.4.17).
+-- Wireshark dissector for the I2C related ACF messages of IEEE 1722-2025:
+--   ACF_I2C (9.4.16), ACF_I2C_BRIEF (9.4.17),
+--   ACF_BYTE_BUS / GBB (9.4.14) and ACF_BYTE_BUS_BRIEF / ABB (9.4.15).
 --
 -- Wireshark's own IEEE 1722 dissector handles Ethernet / UDP, the NTSCF / TSCF header
 -- and the common ACF header (acf_msg_type, acf_msg_length). It hands the rest of each
 -- ACF message to the "acf.msg_type" dissector table, where this script registers.
 -- The buffer passed to the dissectors therefore starts after acf_msg_length.
+-- This works the same for messages in NTSCF and TSCF frames, version 0 and 1.
 --
 
 -- i2c_code (Table 27 and 28)
@@ -163,6 +165,156 @@ function acf_i2c_brief.dissector(buffer, pinfo, tree)
     return dissect_i2c(acf_i2c_brief, acf_i2c_brief_fields, 2, buffer, tree)
 end
 
+-- GBB / ABB
+
+local OP = {[0] = "Read", [1] = "Write"}
+local RSP = {[0] = "request", [1] = "response"}
+local READ_SIZE_UNIT = {[0] = "bytes", [1] = "KiB"}
+
+local function create_byte_bus_fields(prefix)
+    local f = {}
+    f.pad = ProtoField.uint16(prefix .. ".pad", "pad", base.DEC, nil, 0xC000)
+    f.mtv = ProtoField.bool(prefix .. ".mtv", "mtv (message_timestamp valid)", 16, nil, 0x2000)
+    f.rsv1 = ProtoField.uint16(prefix .. ".rsv1", "rsv", base.HEX, nil, 0x1800)
+    f.bus_id = ProtoField.uint16(prefix .. ".bus_id", "byte_bus_id", base.DEC, nil, 0x07FF)
+    f.timestamp = ProtoField.uint64(prefix .. ".message_timestamp", "message_timestamp (ns)",
+                                    base.DEC)
+    f.evt = ProtoField.uint8(prefix .. ".evt", "evt", base.HEX, nil, 0xF0)
+    f.rsv2 = ProtoField.uint8(prefix .. ".rsv2", "rsv", base.HEX, nil, 0x0C)
+    f.hs = ProtoField.bool(prefix .. ".hs", "hs (hold stop)", 8, nil, 0x02)
+    f.cs = ProtoField.bool(prefix .. ".cs", "cs (conditional start)", 8, nil, 0x01)
+    f.transaction_num = ProtoField.uint8(prefix .. ".transaction_num", "transaction_num",
+                                         base.DEC)
+    f.op = ProtoField.uint16(prefix .. ".op", "op (operation)", base.DEC, OP, 0x8000)
+    f.rsp = ProtoField.bool(prefix .. ".rsp", "rsp (response)", 16, nil, 0x4000)
+    f.err = ProtoField.bool(prefix .. ".err", "err (error)", 16, nil, 0x2000)
+    f.ms = ProtoField.bool(prefix .. ".ms", "ms (more segments)", 16, nil, 0x1000)
+    f.read_size = ProtoField.uint16(prefix .. ".read_size", "read_size", base.DEC, nil, 0x0FFF)
+    f.read_size_unit = ProtoField.uint16(prefix .. ".read_size_unit", "Unit", base.DEC,
+                                         READ_SIZE_UNIT, 0x0800)
+    f.read_size_value = ProtoField.uint16(prefix .. ".read_size_value", "Value", base.DEC, nil,
+                                          0x07FF)
+    f.segment_num = ProtoField.uint16(prefix .. ".segment_num", "segment_num", base.DEC, nil,
+                                      0x0FFF)
+    f.unused = ProtoField.uint16(prefix .. ".read_size_segment_num",
+                                 "read_size/segment_num (ignored in write responses)", base.DEC,
+                                 nil, 0x0FFF)
+    f.payload = ProtoField.bytes(prefix .. ".payload", "byte_msg_payload")
+    f.padding = ProtoField.bytes(prefix .. ".padding", "Padding")
+    f.address = ProtoField.uint8(prefix .. ".address", "Target address (7-bit)", base.HEX, nil,
+                                 0xFE)
+    f.rw = ProtoField.uint8(prefix .. ".rw", "R/W", base.DEC, RW_BIT, 0x01)
+    return f
+end
+
+-- Shows the payload of a request the way Annex M maps an I2C transaction to GBB
+-- (M.2.1, M.2.3, Figure M.3 and M.7): the first byte is the target address with the R/W bit,
+-- the rest are data bytes (write) or register bytes (read). For a read the responder writes
+-- the address (W) and the register bytes, then reads read_size bytes after a repeated START.
+-- Only an interpretation of the bytes, GBB also carries SPI and SMBus.
+local function add_annex_m(tree, f, payload, op)
+    local len = payload:len()
+    local sub = tree:add(payload, "I2C transaction (Annex M)")
+    local item = sub:add(f.address, payload(0, 1))
+    item:add(f.rw, payload(0, 1))
+    if len > 1 then
+        local label = op == 1 and "Write data" or "Register bytes, written before the read"
+        sub:add(payload(1, len - 1), string.format("%s: %d byte(s)", label, len - 1))
+    end
+end
+
+-- Dissects one GBB / ABB message. info_offset is where the Byte Message Info quadlet starts:
+-- after message_timestamp for GBB, right after the first quadlet for ABB.
+local function dissect_byte_bus(proto, f, info_offset, buffer, tree)
+    local header_len = info_offset + 4
+    if buffer:len() < header_len then
+        return 0
+    end
+
+    local pad = buffer(0, 1):bitfield(0, 2)
+    local txn = buffer(info_offset + 1, 1):uint()
+    local flags = buffer(info_offset + 2, 2)
+    local op = flags:bitfield(0, 1)
+    local rsp = flags:bitfield(1, 1)
+    local err = flags:bitfield(2, 1)
+    local data_len = buffer:len() - header_len - pad
+    if data_len < 0 then
+        data_len = 0
+    end
+
+    local subtree = tree:add(proto, buffer())
+    subtree:append_text(string.format(": %s %s, transaction_num %d, %d payload byte(s)%s",
+                                      OP[op], RSP[rsp], txn, data_len,
+                                      err == 1 and ", err" or ""))
+
+    subtree:add(f.pad, buffer(0, 2))
+    subtree:add(f.mtv, buffer(0, 2))
+    subtree:add(f.rsv1, buffer(0, 2))
+    subtree:add(f.bus_id, buffer(0, 2))
+    if info_offset > 2 then
+        subtree:add(f.timestamp, buffer(2, 8))
+    end
+    local info = buffer(info_offset, 1)
+    subtree:add(f.evt, info)
+    subtree:add(f.rsv2, info)
+    subtree:add(f.hs, info)
+    subtree:add(f.cs, info)
+    subtree:add(f.transaction_num, buffer(info_offset + 1, 1))
+    subtree:add(f.op, flags)
+    subtree:add(f.rsp, flags)
+    subtree:add(f.err, flags)
+    subtree:add(f.ms, flags)
+
+    -- One field, two meanings depending on op and rsp (9.4.14.14)
+    if op == 0 and rsp == 0 then
+        local item = subtree:add(f.read_size, flags)
+        item:add(f.read_size_unit, flags)
+        item:add(f.read_size_value, flags)
+    elseif op == 1 and rsp == 1 then
+        subtree:add(f.unused, flags)
+    else
+        subtree:add(f.segment_num, flags)
+    end
+
+    if data_len > 0 then
+        local payload = buffer(header_len, data_len)
+        subtree:add(f.payload, payload)
+        if rsp == 0 and proto.prefs.annex_m then
+            add_annex_m(subtree, f, payload, op)
+        end
+    end
+    if pad > 0 and buffer:len() >= header_len + data_len + pad then
+        subtree:add(f.padding, buffer(header_len + data_len, pad))
+    end
+
+    return buffer:len()
+end
+
+local ANNEX_M_DESCRIPTION = "Show the payload of requests as I2C transaction (Annex M)"
+
+-- ACF_BYTE_BUS (acf_msg_type 0x0D, 9.4.14, Figure 84)
+local acf_gbb = Proto.new("acf_gbb", "IEEE 1722 ACF Generic Byte Bus")
+local acf_gbb_fields = create_byte_bus_fields("acf_gbb")
+acf_gbb.fields = field_list(acf_gbb_fields)
+acf_gbb.prefs.annex_m = Pref.bool("Decode as I2C", true, ANNEX_M_DESCRIPTION)
+
+function acf_gbb.dissector(buffer, pinfo, tree)
+    return dissect_byte_bus(acf_gbb, acf_gbb_fields, 10, buffer, tree)
+end
+
+-- ACF_BYTE_BUS_BRIEF (acf_msg_type 0x0E, 9.4.15, Figure 85)
+local acf_abb = Proto.new("acf_abb", "IEEE 1722 ACF Abbreviated Byte Bus")
+local acf_abb_fields = create_byte_bus_fields("acf_abb")
+acf_abb_fields.timestamp = nil
+acf_abb.fields = field_list(acf_abb_fields)
+acf_abb.prefs.annex_m = Pref.bool("Decode as I2C", true, ANNEX_M_DESCRIPTION)
+
+function acf_abb.dissector(buffer, pinfo, tree)
+    return dissect_byte_bus(acf_abb, acf_abb_fields, 2, buffer, tree)
+end
+
 local acf_table = DissectorTable.get("acf.msg_type")
+acf_table:add(0x0D, acf_gbb)
+acf_table:add(0x0E, acf_abb)
 acf_table:add(0x0F, acf_i2c)
 acf_table:add(0x10, acf_i2c_brief)
