@@ -32,8 +32,8 @@ CFLAGS   ?= -O2
 CFLAGS   += -std=c99 -Wall -Wextra -Wconversion -Wsign-conversion -Wfatal-errors
 CFLAGS   += -isystem $(OPEN1722)/include -I../common
 
-SRCS = main.c udp_link.c fram.c bh1750.c mpu6050.c oled.c display.c ../common/i2c1722.c
-HDRS = udp_link.h fram.h bh1750.h mpu6050.h oled.h display.h ../common/i2c1722.h
+SRCS = main.c udp_link.c fram.c bh1750.c mpu6050.c oled.c display.c bmp180.c bmp280.c ../common/i2c1722.c
+HDRS = udp_link.h fram.h bh1750.h mpu6050.h oled.h display.h bmp180.h bmp280.h ../common/i2c1722.h
 
 controller: $(SRCS) $(HDRS)
 	$(CC) $(CFLAGS) $(SRCS) -o $@
