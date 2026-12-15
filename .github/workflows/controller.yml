@@ -1,0 +1,30 @@
+name: Build Controller (Linux)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  build-controller:
+    name: Controller (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (including submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build controller with Make
+        working-directory: src/controller
+        run: make -j$(nproc)
+
+      - name: Upload controller artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: controller-linux
+          path: |
+            src/controller/controller
+            src/controller/build/
+          if-no-files-found: warn

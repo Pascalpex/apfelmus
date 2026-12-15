@@ -1,4 +1,34 @@
 /*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/*
  * Unit tests for the target's ACF_I2C listener (src/target/src/i2c_listener.c).
  * The Zephyr I2C functions are replaced by a fake bus (test/fakes), so the tests
  * run on the host without a board.
@@ -42,6 +72,7 @@ static struct {
 
 int i2c_write(const struct device *dev, const uint8_t *buf, uint32_t num_bytes, uint16_t addr)
 {
+    (void)dev;
     fake.call = FAKE_WRITE;
     fake.calls++;
     fake.addr = addr;
@@ -52,6 +83,7 @@ int i2c_write(const struct device *dev, const uint8_t *buf, uint32_t num_bytes, 
 
 int i2c_read(const struct device *dev, uint8_t *buf, uint32_t num_bytes, uint16_t addr)
 {
+    (void)dev;
     fake.call = FAKE_READ;
     fake.calls++;
     fake.addr = addr;
@@ -63,6 +95,7 @@ int i2c_read(const struct device *dev, uint8_t *buf, uint32_t num_bytes, uint16_
 int i2c_write_read(const struct device *dev, uint16_t addr, const void *write_buf, size_t num_write,
                    void *read_buf, size_t num_read)
 {
+    (void)dev;
     fake.call = FAKE_WRITE_READ;
     fake.calls++;
     fake.addr = addr;
@@ -102,6 +135,7 @@ static void expect_rsp(size_t i, uint8_t code, uint8_t exc)
 /* Fresh fake bus and an idle listener (a write without data bytes does not touch the bus) */
 static int setup(void **state)
 {
+    (void)state;
     memset(&fake, 0, sizeof(fake));
     nreq = 0;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
@@ -116,6 +150,7 @@ static int setup(void **state)
 
 static void listener_write(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     add(AVTP_I2C_CODE_CR3, 0x00);
     add(AVTP_I2C_CODE_CR3, 0x10);
@@ -135,6 +170,7 @@ static void listener_write(void **state)
 
 static void listener_write_read(void **state)
 {
+    (void)state;
     fake.read_data[0] = 0xAB;
     fake.read_data[1] = 0xCD;
     add(AVTP_I2C_CODE_CR1, 0x48 << 1);
@@ -158,6 +194,7 @@ static void listener_write_read(void **state)
 
 static void listener_read(void **state)
 {
+    (void)state;
     fake.read_data[0] = 0x11;
     add(AVTP_I2C_CODE_CR1, (0x23 << 1) | 1);
     add(AVTP_I2C_CODE_CR6, 0);
@@ -174,6 +211,7 @@ static void listener_read(void **state)
 /* Responses carry the transaction_num and bus ID of their request (9.4.16.8) */
 static void listener_response_fields(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     Avtp_I2C_SetTransactionNum(&req[0], 0x77);
 
@@ -186,6 +224,7 @@ static void listener_response_fields(void **state)
 
 static void listener_write_nack(void **state)
 {
+    (void)state;
     fake.ret = -EIO;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     add(AVTP_I2C_CODE_CR3, 0x00);
@@ -197,6 +236,7 @@ static void listener_write_nack(void **state)
 
 static void listener_read_timeout(void **state)
 {
+    (void)state;
     fake.ret = -ETIMEDOUT;
     add(AVTP_I2C_CODE_CR1, (0x23 << 1) | 1);
     add(AVTP_I2C_CODE_CR6, 0);
@@ -211,6 +251,7 @@ static void listener_read_timeout(void **state)
 
 static void listener_bus_busy(void **state)
 {
+    (void)state;
     fake.ret = -EBUSY;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     add(AVTP_I2C_CODE_CR3, 0x00);
@@ -224,6 +265,7 @@ static void listener_bus_busy(void **state)
 
 static void listener_start_error(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR3, 0x00);
     add(AVTP_I2C_CODE_CR4, 0);
 
@@ -235,6 +277,7 @@ static void listener_start_error(void **state)
 
 static void listener_sequence_error(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     add(AVTP_I2C_CODE_CR6, 0); /* read byte in the write phase */
     add(AVTP_I2C_CODE_CR4, 0);
@@ -248,6 +291,7 @@ static void listener_sequence_error(void **state)
 
 static void listener_wrong_bus(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     Avtp_I2C_SetI2CBusId(&req[0], 1);
 
@@ -258,6 +302,7 @@ static void listener_wrong_bus(void **state)
 
 static void listener_unsupported(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR2, 0x12);
     add(AVTP_I2C_CODE_CR8, 0x50 << 1);
     add(AVTP_I2C_CODE_TR2, 0);
@@ -273,6 +318,7 @@ static void listener_unsupported(void **state)
 
 static void listener_write_buffer_full(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
     for (int i = 0; i < 257; i++) {
         add(AVTP_I2C_CODE_CR3, (uint8_t)i);
@@ -286,6 +332,7 @@ static void listener_write_buffer_full(void **state)
 
 static void listener_read_buffer_full(void **state)
 {
+    (void)state;
     add(AVTP_I2C_CODE_CR1, (0x50 << 1) | 1);
     for (int i = 0; i < 64; i++) {
         add(AVTP_I2C_CODE_CR6, 0);

@@ -1,4 +1,34 @@
 /*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/*
  * Unit tests for packing / unpacking ACF_I2C messages into IEEE 1722 NTSCF frames
  * (src/common/i2c1722.c). Written in the style of the Open1722 unit tests.
  */
@@ -30,6 +60,7 @@ static void create_msg(Avtp_I2C_t *msg, uint8_t code, uint8_t txn, uint8_t data)
 /* One request packed with UDP encapsulation, byte by byte (Figure 89, NTSCF header). */
 static void i2c1722_wire_format(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(1)];
     Avtp_I2C_t msg;
     const uint8_t expected[] = {
@@ -55,6 +86,7 @@ static void i2c1722_wire_format(void **state)
 /* Several messages in one frame, with and without UDP encapsulation. */
 static void i2c1722_round_trip(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[3];
     Avtp_I2C_t rsp[MAX_MSGS];
@@ -80,6 +112,7 @@ static void i2c1722_round_trip(void **state)
 /* NTSCF version 1 has a longer header (28 instead of 12 bytes). */
 static void i2c1722_round_trip_v1(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req;
     Avtp_I2C_t rsp[MAX_MSGS];
@@ -99,6 +132,7 @@ static void i2c1722_round_trip_v1(void **state)
 
 static void i2c1722_pack_invalid(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[2];
 
@@ -128,6 +162,7 @@ static void i2c1722_pack_invalid(void **state)
 
 static void i2c1722_unpack_invalid(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[2];
     Avtp_I2C_t rsp[MAX_MSGS];
@@ -162,6 +197,7 @@ static void i2c1722_unpack_invalid(void **state)
 /* Frames with an ACF message other than ACF_I2C are rejected. */
 static void i2c1722_unpack_other_acf_type(void **state)
 {
+    (void)state;
     uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req;
     Avtp_I2C_t rsp[MAX_MSGS];
