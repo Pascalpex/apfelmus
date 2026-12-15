@@ -33,13 +33,14 @@ project(apfelmus-tests LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED TRUE)
+set(CMAKE_C_EXTENSIONS OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS "ON")
 
-add_compile_options(-Wfatal-errors)
+add_compile_options(-Wall -Wextra -Wconversion -Wsign-conversion -Wfatal-errors)
 
 enable_testing()
 add_custom_target(unittests)
@@ -74,7 +75,8 @@ function(add_dual_test TEST_NAME SOURCE_FILE)
     # C version
     add_executable(${TEST_NAME} ${SOURCE_FILE})
     target_link_libraries(${TEST_NAME} ${BASE_LIBS})
-    target_include_directories(${TEST_NAME} PUBLIC ../Open1722/include ../src/common)
+    target_include_directories(${TEST_NAME} SYSTEM PUBLIC ../Open1722/include)
+    target_include_directories(${TEST_NAME} PUBLIC ../src/common)
     target_compile_options(${TEST_NAME} PRIVATE -coverage ${CAST_ALIGN_FLAGS})
     target_link_options(${TEST_NAME} PRIVATE -coverage)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
@@ -83,7 +85,8 @@ function(add_dual_test TEST_NAME SOURCE_FILE)
     set_source_files_properties(${SOURCE_FILE} PROPERTIES LANGUAGE CXX)
     add_executable(${TEST_NAME}-cpp ${SOURCE_FILE})
     target_link_libraries(${TEST_NAME}-cpp ${BASE_LIBS})
-    target_include_directories(${TEST_NAME}-cpp PUBLIC ../Open1722/include ../src/common)
+    target_include_directories(${TEST_NAME}-cpp SYSTEM PUBLIC ../Open1722/include)
+    target_include_directories(${TEST_NAME}-cpp PUBLIC ../src/common)
     target_compile_options(${TEST_NAME}-cpp PRIVATE -coverage ${CAST_ALIGN_FLAGS})
     target_link_options(${TEST_NAME}-cpp PRIVATE -coverage)
     add_test(NAME ${TEST_NAME}-cpp COMMAND ${TEST_NAME}-cpp)
@@ -94,12 +97,13 @@ endfunction()
 
 # Code under test from src/common
 add_library(i2c1722 STATIC ../src/common/i2c1722.c)
-target_include_directories(i2c1722 PUBLIC ../Open1722/include ../src/common)
+target_include_directories(i2c1722 SYSTEM PUBLIC ../Open1722/include)
+target_include_directories(i2c1722 PUBLIC ../src/common)
 
 # Listener from src/target, built against the fake Zephyr headers in fakes/
 add_library(i2c_listener STATIC ../src/target/src/i2c_listener.c)
-target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../Open1722/include
-                           ../src/common)
+target_include_directories(i2c_listener SYSTEM PUBLIC ../Open1722/include)
+target_include_directories(i2c_listener PUBLIC fakes ../src/target/src ../src/common)
 
 # Create dual tests for all modules
 add_dual_test(test_i2c_codes test_i2c_codes.c)
@@ -114,10 +118,10 @@ target_include_directories(test_i2c_listener BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/fakes
 )
 target_include_directories(test_i2c_listener PRIVATE
-    ../Open1722/include
     ../src/common
     ../src/target/src
 )
+target_include_directories(test_i2c_listener SYSTEM PRIVATE ../Open1722/include)
 target_link_libraries(test_i2c_listener PRIVATE cmocka)
 target_compile_options(test_i2c_listener PRIVATE -coverage)
 target_link_options(test_i2c_listener PRIVATE -coverage)
@@ -134,10 +138,10 @@ add_executable(test_controller_drivers
     ../src/controller/display.c
 )
 target_include_directories(test_controller_drivers PRIVATE
-    ../Open1722/include
     ../src/common
     ../src/controller
 )
+target_include_directories(test_controller_drivers SYSTEM PRIVATE ../Open1722/include)
 target_link_libraries(test_controller_drivers PRIVATE cmocka)
 target_compile_options(test_controller_drivers PRIVATE -coverage)
 target_link_options(test_controller_drivers PRIVATE -coverage)

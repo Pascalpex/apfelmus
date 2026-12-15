@@ -1,4 +1,34 @@
 /*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/*
  * Unit tests for the ACF_I2C code values in src/common/avtp_i2c_codes.h.
  * Written in the style of the Open1722 unit tests (unit/test-i2c.c).
  */
@@ -25,6 +55,7 @@ extern "C" {
 /* Table 27 and Table 28 */
 static void i2c_code_values(void **state)
 {
+    (void)state;
     assert_int_equal(AVTP_I2C_CODE_CR1, 0x0);
     assert_int_equal(AVTP_I2C_CODE_CR2, 0x1);
     assert_int_equal(AVTP_I2C_CODE_CR3, 0x2);
@@ -43,6 +74,7 @@ static void i2c_code_values(void **state)
 /* Table 29 */
 static void i2c_exception_values(void **state)
 {
+    (void)state;
     assert_int_equal(AVTP_I2C_EXC_NONE, 0x0);
     assert_int_equal(AVTP_I2C_EXC_USER_FIRST, 0x4);
     assert_int_equal(AVTP_I2C_EXC_USER_LAST, 0x7);
@@ -57,6 +89,7 @@ static void i2c_exception_values(void **state)
 /* All codes have to fit into the 4-bit i2c_code field. */
 static void i2c_code_round_trip(void **state)
 {
+    (void)state;
     uint8_t pdu[MAX_PDU_SIZE];
 
     for (uint8_t code = AVTP_I2C_CODE_CR1; code <= AVTP_I2C_CODE_TR5; code++) {
@@ -72,6 +105,7 @@ static void i2c_code_round_trip(void **state)
 /* Same for the 4-bit exception_code field. */
 static void i2c_exception_round_trip(void **state)
 {
+    (void)state;
     uint8_t pdu[MAX_PDU_SIZE];
 
     for (uint8_t exc = AVTP_I2C_EXC_NONE; exc <= AVTP_I2C_EXC_SEQUENCE_ERROR; exc++) {
@@ -91,6 +125,7 @@ static void i2c_exception_round_trip(void **state)
  */
 static void i2c_code_wire_format(void **state)
 {
+    (void)state;
     uint8_t pdu[MAX_PDU_SIZE];
 
     memset(pdu, 0, sizeof(pdu));
