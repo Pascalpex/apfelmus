@@ -90,6 +90,7 @@ static void i2c1722_round_trip(void **state)
             rsp, MAX_MSGS, &seq, &received_timestamp), 3);
         assert_int_equal(seq, 42);
         assert_memory_equal(rsp, req, sizeof(req));
+        assert_int_equal(received_timestamp, 0);  // NTSCF has no timestamp.
     }
 }
 
@@ -116,6 +117,7 @@ static void i2c1722_round_trip_v1(void **state)
         rsp, MAX_MSGS, &seq, &received_timestamp), 1);
     assert_int_equal(seq, 7);
     assert_memory_equal(&rsp[0], &req, sizeof(req));
+    assert_int_equal(received_timestamp, 0);
 }
 
 static void i2c1722_pack_invalid(void **state)
