@@ -14,9 +14,11 @@ target_include_directories(app PRIVATE
     ${OPEN1722_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../common
 )
+
 target_sources(app PRIVATE
     src/main.c
     src/i2c_listener.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../common/i2c1722.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../common/avtp_ntscf.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../common/avtp_tscf.c
 )
-

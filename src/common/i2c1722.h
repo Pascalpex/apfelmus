@@ -13,6 +13,7 @@
 
 #include "avtp_i2c_codes.h" /* AVTP_I2C_CODE_* and AVTP_I2C_EXC_* values */
 #include "avtp_ntscf.h"
+#include "avtp_tscf.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,9 +32,19 @@ extern "C" {
 /* Max. ACF_I2C messages per frame (64 * 16 B = 1 KB, below the Ethernet MTU) */
 #define I2C1722_MAX_MSGS 64
 
-/* Buffer size for a frame with num_msgs ACF_I2C messages */
-#define I2C1722_PDU_SIZE(num_msgs) \
-    (AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V1 + (num_msgs) * AVTP_I2C_HEADER_LEN)
+// Reserve enough space for the larger TSCF V1 header.
+#define I2C1722_MAX_PDU_SIZE(num_msgs) \
+    (AVTP_UDP_HEADER_LEN + AVTP_TSCF_HEADER_LEN_V1 + \
+     (num_msgs) * AVTP_I2C_HEADER_LEN)
+
+#define I2C1722_TSCF_PDU_SIZE(num_msgs) \
+(AVTP_UDP_HEADER_LEN + AVTP_TSCF_HEADER_LEN_V1 + \
+(num_msgs) * AVTP_I2C_HEADER_LEN)
+
+typedef enum {
+    I2C1722_FORMAT_NTSCF,
+    I2C1722_FORMAT_TSCF
+} i2c1722_format_t;
 
 /**
  * Packs ACF_I2C messages into one IEEE 1722 NTSCF frame.
@@ -48,8 +59,7 @@ extern "C" {
  * @param num_msgs      Number of messages in msgs; must be at least 1.
  * @return Number of bytes to send, or -1 on error.
  */
-int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_version,
-                uint64_t stream_id, uint32_t seq_num, const Avtp_I2C_t *msgs, uint8_t num_msgs);
+int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, i2c1722_format_t format, uint8_t avtp_version, uint64_t stream_id, uint32_t seq_num,uint64_t avtp_timestamp, const Avtp_I2C_t *msgs, uint8_t num_msgs);
 
 /**
  * Validates a received IEEE 1722 frame and copies its ACF_I2C messages out.
@@ -65,7 +75,7 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_versio
  * @param seq_num    Output sequence number; must not be NULL.
  * @return Number of messages copied, or -1 on error.
  */
-int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t stream_id,
+int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, i2c1722_format_t format, uint64_t stream_id,
                 Avtp_I2C_t *msgs, uint8_t max_msgs, uint32_t *seq_num);
 
 /*
@@ -93,6 +103,10 @@ struct i2c1722_link {
     /* Internal state: initialize both fields to 0; do not modify after initialization. */
     uint32_t seq;    /* sequence number of the next frame */
     uint8_t txn;     /* transaction number of the last request */
+
+    i2c1722_format_t format; // Selects NTSCF or TSCF.
+    uint8_t avtp_version;    // AVTP version 0 or 1.
+    uint64_t avtp_timestamp; // Timestamp used when encoding TSCF frames.
 };
 
 /**

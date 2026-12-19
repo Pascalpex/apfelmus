@@ -100,6 +100,7 @@ endfunction()
 add_library(i2c1722 STATIC
     ../src/common/i2c1722.c
     ../src/common/avtp_ntscf.c
+    ../src/common/avtp_tscf.c
 )
 
 target_include_directories(i2c1722 PUBLIC
@@ -199,6 +200,40 @@ add_test(
 )
 
 add_dependencies(unittests test_avtp_ntscf)
+
+# ============================================================
+# Generic AVTP TSCF codec tests
+# ============================================================
+
+add_executable(test_avtp_tscf
+    test_avtp_tscf.c
+    ../src/common/avtp_tscf.c
+)
+
+target_include_directories(test_avtp_tscf PRIVATE
+    ../Open1722/include
+    ../src/common
+)
+
+target_link_libraries(test_avtp_tscf PRIVATE
+    cmocka
+)
+
+target_compile_options(test_avtp_tscf PRIVATE
+    -coverage
+)
+
+target_link_options(test_avtp_tscf PRIVATE
+    -coverage
+)
+
+add_test(
+    NAME test_avtp_tscf
+    COMMAND test_avtp_tscf
+)
+
+add_dependencies(unittests test_avtp_tscf)
+
 # ============================================================
 # Optional UDP link tests (currently disabled)
 # ============================================================
