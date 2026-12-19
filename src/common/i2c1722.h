@@ -75,8 +75,16 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, i2c1722_format_t for
  * @param seq_num    Output sequence number; must not be NULL.
  * @return Number of messages copied, or -1 on error.
  */
-int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, i2c1722_format_t format, uint64_t stream_id,
-                Avtp_I2C_t *msgs, uint8_t max_msgs, uint32_t *seq_num);
+int avtp_to_i2c(
+    const uint8_t *pdu,
+    size_t pdu_length,
+    int use_udp,
+    i2c1722_format_t format,
+    uint64_t stream_id,
+    Avtp_I2C_t *msgs,
+    uint8_t max_msgs,
+    uint32_t *seq_num,
+    uint64_t *avtp_timestamp);  // Return the received TSCF timestamp.
 
 /*
  * Remote I2C API (controller side): works like the local Zephyr I2C API

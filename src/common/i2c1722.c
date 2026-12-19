@@ -5,7 +5,6 @@
 #include <string.h>
 #include "i2c1722.h"
 
-
 int i2c_to_avtp(
     uint8_t *pdu,
     size_t pdu_size,
@@ -18,6 +17,7 @@ int i2c_to_avtp(
     const Avtp_I2C_t *msgs,
     uint8_t num_msgs)
 {
+
     if (msgs == NULL || num_msgs == 0)
     {
         return -1;
@@ -56,15 +56,20 @@ int avtp_to_i2c(
     uint64_t stream_id,
     Avtp_I2C_t *msgs,
     uint8_t max_msgs,
-    uint32_t *seq_num)
+    uint32_t *seq_num, 
+    uint64_t *avtp_timestamp)
 {
     const uint8_t *acf = NULL;
     size_t remaining = 0;
-    uint64_t avtp_timestamp = 0; // TSCF timestamp is currently not exposed by the I2C API.
 
     if (msgs == NULL || seq_num == NULL || max_msgs == 0)
     {
         return -1;
+    }
+    
+    if (avtp_timestamp != NULL) 
+    {
+        *avtp_timestamp = 0;  // NTSCF has no TSCF timestamp.
     }
 
     // Decode the selected AVTP transport format.
@@ -81,8 +86,8 @@ int avtp_to_i2c(
 
     case I2C1722_FORMAT_TSCF:
         if (avtp_tscf_decode(
-                pdu, pdu_length, use_udp, stream_id,
-                &acf, &remaining, seq_num, &avtp_timestamp) < 0)
+            pdu, pdu_length, use_udp, stream_id,
+            &acf, &remaining, seq_num, avtp_timestamp) < 0)
         {
             return -1;
         }
@@ -216,6 +221,7 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)]; // Supports both formats.
     Avtp_I2C_t rsp[I2C1722_MAX_MSGS];
+    uint64_t rsp_timestamp = 0;  // Stores the timestamp received in the response.
 
     if (link == NULL || req == NULL || nreq <= 0 ||
         (rlen > 0 && rdata == NULL) ||
@@ -263,7 +269,7 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
         int m = avtp_to_i2c(
             pdu, (size_t)rx_len, link->use_udp,
             link->format, I2C1722_TARGET_STREAM_ID,
-            rsp, I2C1722_MAX_MSGS, &rsp_seq);
+            rsp, I2C1722_MAX_MSGS, &rsp_seq, &rsp_timestamp);
 
         if (m > 0 && Avtp_I2C_GetTransactionNum(&rsp[0]) == txn)
         {

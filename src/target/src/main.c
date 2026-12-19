@@ -19,6 +19,7 @@ LOG_MODULE_REGISTER(i2c1722_target, LOG_LEVEL_INF);
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
 
 static uint64_t tx_timestamp = 0;  // Timestamp for outgoing TSCF frames.
+uint64_t rx_timestamp = 0;  // Received AVTP timestamp.
 
 
 /* I2C bus the requests are executed on (ACF_I2C bus ID 0) */
@@ -107,7 +108,7 @@ int main(void)
 
         uint32_t seq;
         // extracts the ACF-I2C messages from the received UDP packet
-        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_AVTP_FORMAT, I2C1722_CONTROLLER_STREAM_ID, msgs, I2C1722_MAX_MSGS, &seq);
+        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_AVTP_FORMAT, I2C1722_CONTROLLER_STREAM_ID, msgs, I2C1722_MAX_MSGS, &seq, &rx_timestamp);
                             
         if (n < 0) {
             LOG_ERR("Invalid number of I2C messages: %d", n);
