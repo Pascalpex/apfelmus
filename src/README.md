@@ -15,6 +15,7 @@ knowledge lives in the controller.
 All commands below are run from the repository root.
 
 ## Requirements
+
 - Zephyr workspace and SDK (`west`), see the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
 - Open1722 submodule checked out: `git submodule update --init`
 - Board connected via USB (ST-LINK) and Ethernet
@@ -28,6 +29,27 @@ All commands below are run from the repository root.
 | SSD1306 OLED 128x64 | `0x3C` (some modules: `0x3D`) |
 | 16x2 LCD (HD44780 + PCF8574) | `0x27` |
 
+For the target firmware, the following Zephyr environment is required:
+
+- Zephyr revision: `v4.4.0-17827-g294c03cd64e`
+- Zephyr SDK: `1.0.1`
+
+**Local Zephyr modifications**
+
+PTP clock support on the STM32F4 requires two local modifications to the Zephyr Ethernet driver:
+
+- `drivers/ethernet/Kconfig.stm32_hal`
+- `drivers/ethernet/eth_stm32_hal_ptp.c`
+
+These modifications are maintained in the project repository as `zephyr-stm32f4-ptp.patch`.
+
+After checking out the specified Zephyr revision, apply the patch from the Zephyr repository root:
+
+```bash
+git apply --check /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+git apply /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
 ## 1. Board
 ```bash
 west build -b nucleo_f439zi -d build/target src/target
@@ -39,6 +61,19 @@ Alternatively copy `build/target/zephyr/zephyr.bin` to the `NODE_F439ZI` USB dri
 Network: DHCP by default, the board is reachable as `apfelmus.local`.
 For a static IP set `CONFIG_NET_DHCPV4=n` and uncomment the two `CONFIG_NET_CONFIG_MY_IPV4_*`
 lines in `target/prj.conf`.
+
+**PTP clock configuration**
+
+The target uses the STM32 Ethernet hardware PTP clock as its time base. The following Zephyr configuration options must be enabled:
+
+```ini
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
+
+The local Zephyr patch described above is required for PTP clock support on the STM32F4.
+
+After flashing and starting the target firmware, the board starts a clock synchronization service listening on UDP port `5005`.
 
 ## 2. Laptop
 ```bash
@@ -81,6 +116,27 @@ request without START (0xC), request that does not fit the current phase (0xD), 
 specific codes `I2C1722_EXC_UNSUPPORTED` (0x4: CR2, CR8, reserved codes) and
 `I2C1722_EXC_NO_BUFFER` (0x5: more than 256 write or 64 read bytes per transaction).
 The controller currently reports every TR1 as `FAILED` and does not evaluate the exception code.
+
+**Clock synchronization**
+
+The controller can synchronize the target's PTP clock using the UDP-based synchronization service.
+
+After starting the target firmware, run the controller with the `sync` argument:
+
+```bash
+./controller <target-ip-address> sync
+```
+
+The controller measures the round-trip delay, estimates the clock offset and sends the corrected time to the target.
+
+The target sets its hardware PTP clock using the received timestamp. A successful synchronization is indicated by the target log message:
+
+```text
+PTP clock synchronized
+```
+
+**Note:** This is application-level clock synchronization between the controller's system clock (`CLOCK_REALTIME`) and the target's Ethernet PTP clock. It is not a complete IEEE 802.1AS/gPTP implementation. Synchronization accuracy depends on network delay, scheduling jitter and timestamping precision. In particular, WSL2 does not provide hardware PTP timestamping for its virtual network interface.
+
 
 ## 3. Tests
 Host unit tests, structured like the Open1722 unit tests:

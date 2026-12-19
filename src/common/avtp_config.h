@@ -10,4 +10,6 @@
 // Select AVTP version.
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
 
+#define I2C1722_SYNC_PORT 5005
+
 #endif

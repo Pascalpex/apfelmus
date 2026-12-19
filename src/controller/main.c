@@ -21,6 +21,7 @@
 #include "mpu6050.h"
 #include "oled.h"
 #include "display.h"
+#include "clock_sync.h"
 
 #define FRAM_TEST_ADDR  0x0010 /* FRAM memory address used by the commands */
 #define SENSOR_PERIOD_S 5      /* sensor polling period in seconds */
@@ -138,17 +139,20 @@ static void sensor_loop(struct i2c1722_link *link, void (*read_sensor)(struct i2
         sleep(SENSOR_PERIOD_S);
     }
 }
-
+ 
 int main(int argc, char *argv[])
 {
     if (argc < 3)
     {
-        fprintf(stderr, "Usage: %s <target-ip-or-hostname> "
-                        "<oled | display | bh1750 | mpu6050 | fram_write [text] | fram_read [len]>\n",
-                argv[0]);
+    fprintf(stderr, "Usage: %s <target-ip-or-hostname> "
+                    "<sync | oled | display | bh1750 | mpu6050 | fram_write [text] | fram_read [len]>\n",
+            argv[0]);
         return 1;
     }
     const char *cmd = argv[2];
+    if (strcmp(cmd, "sync") == 0) {
+    return clock_sync_run(argv[1]) == 0 ? 0 : 1;
+    }
     const char *arg = argc > 3 ? argv[3] : NULL;
 
     struct i2c1722_link link;

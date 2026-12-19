@@ -143,6 +143,7 @@ The controller is responsible for:
 - Matching responses to their corresponding transactions.
 - Providing device-specific peripheral drivers.
 - Handling communication and peripheral-related errors.
+- Providing the controller-side time reference for synchronizing the target's PTP clock.
 
 **STM32 target**
 
@@ -154,6 +155,8 @@ The target is responsible for:
 - Executing the requested operations on the physical I²C bus.
 - Generating ACF-I²C response messages.
 - Encoding and transmitting the responses to the controller.
+- Providing a UDP-based clock synchronization service.
+- Maintaining the hardware PTP clock of the Ethernet peripheral.
 
 The target does not implement device-specific peripheral functionality. Knowledge about individual devices, such as the BH1750 sensor, FRAM, MPU6050 and displays, remains on the controller side.
 
@@ -181,6 +184,12 @@ The communication process consists of a request from the PC controller and a cor
 6. The controller processes the responses and returns the result to the corresponding application or peripheral driver.
 
 This request-response mechanism allows the PC application to use remote I²C operations through an interface similar to conventional I²C read and write functions.
+
+**Clock synchronization**
+
+In addition to the I²C communication, the controller and target provide a separate UDP-based clock synchronization mechanism. The controller uses its system clock as the reference and synchronizes the target's Ethernet hardware PTP clock.
+
+The synchronization uses a separate UDP port (`5005`) and does not interfere with the IEEE 1722 ACF-I²C communication. The procedure is initiated by the controller using the `sync` command.
 
 ### 2.4 Hardware Components and Connections
 
@@ -262,7 +271,13 @@ The implementation supports TSCF Version 0 and Version 1:
 
 The timestamp is transported as packet metadata. Including a timestamp in a TSCF packet does not, by itself, synchronize the clocks of the controller and target. If timestamps must represent a common time domain, both devices need a suitable clock synchronization mechanism, for example IEEE 802.1AS (gPTP), and the application must generate timestamps from that synchronized clock.
 
-TSCF is therefore useful when an application needs timestamped control messages. In the current project, timestamp encoding and decoding are supported; synchronized clock generation is a separate future improvement.
+**Clock synchronization implemented in this project**
+
+The project implements a separate application-level synchronization mechanism between the PC controller and the STM32 target. It synchronizes the target's Ethernet hardware PTP clock to the controller's system clock.
+
+This mechanism is independent of the TSCF timestamp field. It provides a common numerical time reference for the two applications, but it is not a complete IEEE 802.1AS/gPTP implementation.
+
+TSCF is therefore useful when an application needs timestamped control messages. In the current project, timestamp encoding and decoding are supported; precise time synchronization according to IEEE 802.1AS remains a separate future improvement.
 
 ### 3.5 ACF-I²C (AVTP Control Format for I²C)
 
@@ -293,6 +308,8 @@ The implementation uses the following communication setup:
 - The STM32 sends the corresponding responses back to the sender.
 
 The UDP payload contains the AVTP packet. UDP therefore provides the network transport, while AVTP and ACF-I²C define the structure and meaning of the transmitted messages.
+
+A separate UDP service is used for clock synchronization. It listens on port `5005` and exchanges clock synchronization messages between the PC and the STM32. These messages are independent of the AVTP packets and use a separate message format.
 
 ### 3.7 Packet Structure and Examples
 
@@ -383,8 +400,31 @@ The main development components are:
 |---|---|
 | Target hardware | STM32 NUCLEO-F439ZI |
 | Operating system on target | Zephyr RTOS |
-| Zephyr version | 4.4.99 |
+| Zephyr version | `v4.4.0-17827-g294c03cd64e` |
 | SDK version | 1.0.1 |
+
+**Local Zephyr modifications for PTP clock support**
+
+The STM32F4 Ethernet driver requires two local modifications to enable PTP clock support on the NUCLEO-F439ZI:
+
+- `drivers/ethernet/Kconfig.stm32_hal`
+- `drivers/ethernet/eth_stm32_hal_ptp.c`
+
+These modifications are maintained as a patch in the project repository:
+
+`zephyr-stm32f4-ptp.patch`
+
+The patch adds STM32F4 support to the PTP clock configuration and corrects the HAL macro references required by the Ethernet driver.
+
+The patch must be applied to the compatible Zephyr source revision before building the target firmware. The procedure is described in Section 6.1.
+
+The following Zephyr configuration options must be enabled:
+
+```ini
+CONFIG_ETH_STM32_HAL=y
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
 
 ### 4.2 Project Structure
 
@@ -557,6 +597,31 @@ The UDP implementation is responsible for opening and closing the socket, transm
 
 This separation allows the shared communication module to operate independently of the underlying transport implementation.
 
+#### Clock Synchronization
+
+The controller also provides a separate command for synchronizing the target's PTP clock.
+
+The synchronization uses the PC system clock (`CLOCK_REALTIME`) as the reference. The controller communicates with the target's clock synchronization service using UDP port `5005`.
+
+The controller performs a round-trip measurement using four timestamps:
+
+| Timestamp | Description |
+|---|---|
+| T1 | Controller transmit time. |
+| T2 | Target receive time. |
+| T3 | Target transmit time. |
+| T4 | Controller receive time. |
+
+The clock offset and network delay are estimated from these timestamps. The controller then sends a corrected timestamp to the target, which uses it to set its hardware PTP clock.
+
+The synchronization can be started using:
+
+```bash
+./controller <target-ip-address> sync
+```
+
+The synchronization service is independent of the normal AVTP I²C communication.
+
 ### 4.5 STM32 Target (`target`)
 
 #### Overview
@@ -588,6 +653,46 @@ During initialization, the application:
 The target uses `recvfrom()` to receive incoming packets. This function also provides the sender's IP address and port, which are used later to send the response to the original requester.
 
 UDP is used as the transport protocol for the IEEE 1722 packets. The target does not establish a TCP connection or perform a connection handshake.
+
+#### Clock Synchronization Service
+
+In addition to the normal AVTP communication, the target starts a separate thread for clock synchronization.
+
+This thread creates a UDP socket and listens on port `5005`. It processes clock synchronization messages independently of the main AVTP receive loop.
+
+The synchronization protocol uses a fixed-size 32-byte message containing:
+
+| Field | Size | Description |
+|---|---:|---|
+| Magic | 4 bytes | Identifies a clock synchronization message. |
+| Message type | 4 bytes | Identifies a measurement request or time-setting message. |
+| T1 | 8 bytes | Controller transmit timestamp. |
+| T2 | 8 bytes | Target receive timestamp. |
+| T3 | 8 bytes | Target transmit timestamp. |
+
+The fields are encoded in big-endian byte order.
+
+For a measurement request, the target reads its PTP clock twice and returns the received T1 timestamp together with the target timestamps T2 and T3.
+
+When the target receives a time-setting message, it sets the Ethernet hardware PTP clock using the supplied timestamp.
+
+The PTP clock is accessed through the Zephyr PTP clock API. The target converts between the Zephyr `net_ptp_time` representation and nanoseconds.
+
+A successful time-setting operation is indicated by the log message:
+
+```text
+PTP clock synchronized
+```
+
+#### Hardware PTP Clock
+
+The STM32F439ZI Ethernet peripheral provides a hardware PTP clock. The target accesses it through the Zephyr PTP clock device:
+
+`DEVICE_DT_GET(DT_NODELABEL(ptp_clock))`
+
+The clock is read using `ptp_clock_get()` and set using `ptp_clock_set()`.
+
+The synchronization mechanism aligns the target's PTP clock numerically with the controller's system clock. It does not implement the complete IEEE 802.1AS/gPTP protocol.
 
 #### Processing Incoming ACF-I²C Messages
 
@@ -703,7 +808,11 @@ Log messages report details such as the received frame sequence number, sender I
 
 The I²C listener validates transfer lengths and checks the return values of Zephyr I²C operations. If a request is invalid or a bus operation fails, the listener stops processing the remaining messages and does not generate an explicit protocol error response for the failed request.
 
-## 5. Hardware Setup and Configuration
+**Clock synchronization errors**
+
+The clock synchronization service reports failures when it cannot read or set the PTP clock or when it cannot send a synchronization response. Invalid clock synchronization messages are ignored.
+
+### 5. Hardware Setup and Configuration
 
 This chapter describes the hardware required for the remote I²C communication system and the configuration of the STM32 target.
 
@@ -722,6 +831,10 @@ The network configuration used for the test setup is:
 | PC IP address | To be documented for the final test setup |
 | STM32 IP address | To be documented for the final test setup |
 | Subnet mask | To be documented for the final test setup |
+
+The clock synchronization service uses a separate UDP port (`5005`). The controller and target must be able to exchange UDP datagrams on this port.
+
+When the controller runs inside WSL2, the network configuration must also allow communication between the WSL2 environment and the STM32 board.
 
 ### 5.3 I²C Bus Configuration
 
@@ -772,7 +885,33 @@ The main development components are:
 | CMake | Configures the project build. |
 | Ninja | Build system used by CMake. |
 
-The exact installation procedure and required versions should be documented for the final development environment.
+The target firmware was developed using Zephyr revision:
+
+`v4.4.0-17827-g294c03cd64e`
+
+The corresponding Zephyr SDK version is `1.0.1`.
+
+**Applying the local Zephyr patch**
+
+PTP clock support on the STM32F4 requires the two local Zephyr Ethernet driver modifications described in Section 4.1. The changes are maintained in the project repository as:
+
+`zephyr-stm32f4-ptp.patch`
+
+After checking out the compatible Zephyr revision, apply the patch from the Zephyr repository root.
+
+First, verify that the patch can be applied:
+
+```bash
+git apply --check /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
+Then apply it:
+
+```bash
+git apply /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
+The patch modifies only the two Ethernet driver files listed in Section 4.1. It does not contain the Zephyr source code itself.
 
 ### 6.2 Building the STM32 Firmware
 
@@ -794,6 +933,14 @@ west build -b nucleo_f439zi src/target -p always
 
 A successful build generates the firmware files required for flashing the STM32 board.
 
+The following Zephyr configuration options must be enabled for the PTP clock:
+
+```ini
+CONFIG_ETH_STM32_HAL=y
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
+
 ### 6.3 Flashing the Target
 
 After building the firmware, the resulting application must be flashed to the STM32 NUCLEO-F439ZI board.
@@ -802,7 +949,7 @@ The board is connected to the PC through its programming/debugging interface.
 
 The exact flashing command and procedure depend on the configured Zephyr runner and should be documented according to the development setup.
 
-After flashing, the target application starts and initializes the UDP socket and I²C interface.
+After flashing, the target application starts and initializes the UDP socket and I²C interface. It also starts the clock synchronization service, which listens on UDP port `5005`.
 
 ### 6.4 Building the PC Controller
 
@@ -833,6 +980,32 @@ The general procedure is:
 11. The controller processes the response and displays the result.
 
 The final documentation should include an actual command-line example and the corresponding successful output from the controller and target.
+
+**Clock synchronization**
+
+Before performing operations that require a common time reference, the target's PTP clock can be synchronized with the controller's system clock.
+
+Start the target firmware first and make sure that the clock synchronization service is listening on UDP port `5005`.
+
+Then run the controller with the `sync` argument:
+
+```bash
+./controller <target-ip-address> sync
+```
+
+The controller performs a round-trip measurement, estimates the clock offset and network delay, and sends a corrected timestamp to the target. The target then sets its hardware PTP clock.
+
+A successful synchronization is indicated by the following message in the target log:
+
+```text
+PTP clock synchronized
+```
+
+The synchronization command is separate from the normal I²C communication command. It does not perform an I²C transaction.
+
+The synchronization mechanism uses the PC's `CLOCK_REALTIME` as its reference and the STM32 Ethernet hardware PTP clock as the target clock. It is an application-level synchronization mechanism, not a complete IEEE 802.1AS/gPTP implementation.
+
+**Note on WSL2:** The controller can run inside WSL2 and communicate with the target using UDP. However, WSL2 does not expose a hardware PTP clock or hardware packet timestamping for its virtual network interface. Consequently, network scheduling delays, software timestamping and path asymmetry limit the achievable synchronization accuracy.
 
 ## 7. Testing and Results
 
@@ -913,7 +1086,7 @@ Hardware integration tests verify the complete communication system using the PC
 
 Unlike the host-side unit tests, these tests require the target firmware, a working network connection and connected hardware.
 
-The following two scenarios are documented for hardware integration testing:
+The following scenarios are documented for hardware integration testing:
 
 **TC11 – UDP communication**
 
@@ -930,6 +1103,18 @@ This test verifies remote write and read functionality using the connected FRAM 
 The controller sends a write request to store data in the FRAM. Afterwards, it sends a read request to retrieve the stored data.
 
 The returned data is compared with the original data to verify that the remote I²C communication works correctly.
+
+**Clock synchronization test**
+
+This test verifies the application-level synchronization between the PC controller and the STM32 Ethernet hardware PTP clock.
+
+The controller sends a measurement request to the target using UDP port `5005`. The target returns its receive and transmit timestamps. The controller calculates the estimated clock offset and network delay and sends a corrected timestamp back to the target.
+
+The target sets its PTP clock using the received timestamp. The target log message `PTP clock synchronized` confirms that the time-setting operation was successful.
+
+The test measurements showed that the synchronization mechanism works, with subsequent measured offsets in the range of tens to hundreds of microseconds under the tested WSL2 network conditions. The achieved accuracy depends on network delay, scheduling jitter and software timestamping.
+
+**Note:** This test demonstrates application-level clock synchronization. It does not verify IEEE 802.1AS/gPTP conformance or guarantee hardware-timestamp-level synchronization accuracy.
 
 Additional hardware tests can be performed using the BH1750 sensor and other connected peripherals.
 
@@ -953,6 +1138,7 @@ A summary of the final results can be presented using the following table:
 | Codec unit tests | To be completed | To be completed |
 | Listener unit tests | To be completed | To be completed |
 | Hardware integration tests | To be completed | To be completed |
+| Clock synchronization test | To be completed | To be completed |
 
 The results should demonstrate whether the individual software components work correctly and whether the complete remote I²C communication system operates as intended.
 
@@ -984,6 +1170,12 @@ The target stops processing after an invalid request or failed I²C operation, b
 
 The current listener uses a shared transaction state. This design is intended for sequential processing and does not provide independent transaction state for multiple simultaneous requests.
 
+**Clock synchronization accuracy**
+
+The current clock synchronization mechanism uses software timestamps for the controller-side measurements and the target's Ethernet hardware PTP clock. Network delay asymmetry, operating-system scheduling and timestamping precision influence the synchronization accuracy.
+
+In particular, WSL2 does not expose a hardware PTP clock or hardware packet timestamping through its virtual network interface. Therefore, the current implementation is suitable for establishing a common application-level time reference, but not for guaranteeing the accuracy of a hardware-timestamped gPTP implementation.
+
 These limitations define areas where the implementation can be extended.
 
 ### 8.2 Possible Improvements
@@ -997,6 +1189,8 @@ Several improvements could increase the reliability, flexibility and maintainabi
 - **Configurable buffer sizes:** Make transfer limits configurable or provide a clearly defined maximum supported transfer size.
 - **Improved concurrency handling:** Use separate transaction state for independent requests if multiple simultaneous controllers or requests are required.
 - **Additional peripheral drivers:** Extend the PC controller with drivers for further I²C devices.
+- **IEEE 802.1AS/gPTP synchronization:** Replace or extend the application-level clock synchronization mechanism with a standardized IEEE 802.1AS/gPTP implementation to achieve more precise and robust time synchronization.
+- **Hardware timestamping:** Use hardware packet timestamps on both endpoints where supported to reduce the influence of software scheduling and network-stack delays.
 
 These improvements could make the system more robust and easier to extend.
 
@@ -1010,7 +1204,9 @@ The software is divided into a shared communication module, a PC controller appl
 
 The shared communication module provides the functions for constructing, encoding and decoding ACF-I²C messages. The PC controller uses these functions to access remote I²C peripherals through a consistent interface. The STM32 target provides the generic execution of the requested I²C operations.
 
-The testing approach covers packet encoding and decoding, listener command processing and hardware integration. This makes it possible to verify the individual software components as well as the complete communication path.
+In addition, an application-level clock synchronization mechanism was implemented to synchronize the STM32 Ethernet hardware PTP clock with the PC controller's system clock. This provides a common time reference for the two devices, although it does not implement the full IEEE 802.1AS/gPTP protocol.
+
+The testing approach covers packet encoding and decoding, listener command processing, hardware integration and clock synchronization. This makes it possible to verify the individual software components as well as the complete communication path.
 
 Overall, the project demonstrates how I²C operations can be transported over an IP network using IEEE 1722 ACF-I²C and UDP. The resulting architecture provides a basis for accessing different I²C peripherals remotely and can be extended with additional functionality and reliability improvements.
 
