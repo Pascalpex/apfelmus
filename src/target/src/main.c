@@ -10,13 +10,11 @@
 #include <zephyr/posix/sys/socket.h>
 #include <zephyr/posix/unistd.h>
 #include "i2c_listener.h"
+#include "avtp_config.h"
 
 #include "i2c1722.h"
 
 LOG_MODULE_REGISTER(i2c1722_target, LOG_LEVEL_INF);
-
-#define I2C1722_AVTP_FORMAT  I2C1722_FORMAT_TSCF
-#define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
 
 static uint64_t tx_timestamp = 0;  // Timestamp for outgoing TSCF frames.
 uint64_t rx_timestamp = 0;  // Received AVTP timestamp.

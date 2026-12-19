@@ -16,10 +16,11 @@
 **3. Communication Protocols**
 - 3.1 I²C (Inter-Integrated Circuit)
 - 3.2 IEEE 1722 – Audio Video Transport Protocol (AVTP)
-- 3.3 NTSCF (Network Time-Sensitive Control Format)
-- 3.4 ACF-I²C (AVTP Control Format for I²C)
-- 3.5 UDP (User Datagram Protocol)
-- 3.6 Packet Structure and Examples
+- 3.3 NTSCF (Non-Time-Synchronous Control Format)
+- 3.4 TSCF (Time-Synchronous Control Format)
+- 3.5 ACF-I²C (AVTP Control Format for I²C)
+- 3.6 UDP (User Datagram Protocol)
+- 3.7 Packet Structure and Examples
 
 **4. Software Design and Implementation**
 - 4.1 Development Environment
@@ -135,7 +136,7 @@ The PC controller and STM32 target have different responsibilities.
 The controller is responsible for:
 
 - Creating ACF-I²C messages for read, write and combined write/read operations.
-- Encoding the messages into IEEE 1722 NTSCF frames.
+- Encoding the messages into the selected IEEE 1722 NTSCF or TSCF format.
 - Encapsulating the frames in UDP packets.
 - Sending requests to the STM32 target.
 - Receiving and decoding response packets.
@@ -163,7 +164,7 @@ The communication process consists of a request from the PC controller and a cor
 **Controller to target**
 
 1. The controller creates one or more ACF-I²C messages representing the desired I²C operations.
-2. The messages are encoded into an IEEE 1722 NTSCF frame.
+2. The messages are encoded into the selected IEEE 1722 NTSCF or TSCF frame.
 3. The frame is encapsulated in a UDP packet.
 4. The packet is transmitted to the STM32 target.
 5. The STM32 receives the UDP datagram.
@@ -173,7 +174,7 @@ The communication process consists of a request from the PC controller and a cor
 **Target to controller**
 
 1. The STM32 creates ACF-I²C response messages.
-2. The response messages are encoded into a new IEEE 1722 NTSCF frame.
+2. The response messages are encoded into a new IEEE 1722 NTSCF or TSCF frame, according to the configured format.
 3. The frame is encapsulated in UDP.
 4. The response is sent back to the original requester.
 5. The PC controller receives and decodes the response packet.
@@ -187,7 +188,7 @@ The hardware setup consists of the PC, the STM32 NUCLEO-F439ZI development board
 
 ## 3. Communication Protocols
 
-This chapter describes the protocols used in the project. The implementation combines I²C, IEEE 1722 AVTP, NTSCF, ACF-I²C and UDP to enable remote access to I²C peripheral devices over an Ethernet network.
+This chapter describes the protocols used in the project. The implementation combines I²C, IEEE 1722 AVTP, NTSCF or TSCF, ACF-I²C and UDP to enable remote access to I²C peripheral devices over an Ethernet network.
 
 ### 3.1 I²C (Inter-Integrated Circuit)
 
@@ -225,13 +226,13 @@ In this project, IEEE 1722 is used as the transport format for remote I²C comma
 
 The AVTP frame contains information required to identify and process the transmitted data, including a stream identifier and sequence information.
 
-### 3.3 NTSCF (Network Time-Sensitive Control Format)
+### 3.3 NTSCF (Non-Time-Synchronous Control Format)
 
-The Network Time-Sensitive Control Format (NTSCF) is the IEEE 1722 format used in this project to transport ACF control messages.
+The Non-Time-Synchronous Control Format (NTSCF) is an IEEE 1722 AVTP format for transporting ACF control messages when presentation-time synchronization is not required.
 
-An NTSCF frame contains a header followed by the ACF payload. The header includes information required to identify and manage the transmitted frame.
+An NTSCF frame contains a header followed by the ACF payload. The header carries information used to identify and manage the transmitted frame.
 
-In this implementation, the following information is configured:
+The relevant header information includes:
 
 | Parameter | Description |
 |---|---|
@@ -242,11 +243,28 @@ In this implementation, the following information is configured:
 
 The controller and target use different Stream IDs to distinguish the direction of communication.
 
-The implementation supports NTSCF Version 0 and Version 1. The header length depends on the selected version.
+The implementation supports NTSCF Version 0 and Version 1. The header layout and length depend on the selected version. NTSCF does not contain the TSCF presentation timestamp field.
 
-The packet encoding and decoding functions use the corresponding header format when constructing or processing an NTSCF frame.
+NTSCF is suitable for the current request-response I²C communication when the application does not need to associate a message with a synchronized presentation time.
 
-### 3.4 ACF-I²C (AVTP Control Format for I²C)
+### 3.4 TSCF (Time-Synchronous Control Format)
+
+The Time-Synchronous Control Format (TSCF) is an IEEE 1722 AVTP format for transporting ACF control messages with timestamp information.
+
+Like NTSCF, a TSCF frame contains an AVTP header followed by the ACF payload. TSCF additionally carries an AVTP timestamp, allowing the message to be associated with a time reference.
+
+The implementation supports TSCF Version 0 and Version 1:
+
+| TSCF version | Timestamp field | Description |
+|---|---:|---|
+| Version 0 | 32 bits | Uses a 32-bit AVTP timestamp field. |
+| Version 1 | 64 bits | Uses a 64-bit AVTP timestamp field. |
+
+The timestamp is transported as packet metadata. Including a timestamp in a TSCF packet does not, by itself, synchronize the clocks of the controller and target. If timestamps must represent a common time domain, both devices need a suitable clock synchronization mechanism, for example IEEE 802.1AS (gPTP), and the application must generate timestamps from that synchronized clock.
+
+TSCF is therefore useful when an application needs timestamped control messages. In the current project, timestamp encoding and decoding are supported; synchronized clock generation is a separate future improvement.
+
+### 3.5 ACF-I²C (AVTP Control Format for I²C)
 
 The AVTP Control Format (ACF) provides a mechanism for transporting control messages within AVTP frames. ACF supports different control message types, including messages for I²C communication.
 
@@ -256,9 +274,9 @@ The command code determines which I²C operation should be executed. Depending o
 
 The target processes the received ACF-I²C messages and generates corresponding responses. ACF-I²C responses can carry acknowledgements, received data or error information; the target's current error-response behavior is described in Section 4.7.
 
-The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.6, and the project-specific command and response codes are listed in Section 4.2.
+The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
 
-### 3.5 UDP (User Datagram Protocol)
+### 3.6 UDP (User Datagram Protocol)
 
 UDP is a connectionless transport protocol that operates on top of IP. It allows applications to exchange data packets, known as datagrams, over an IP network.
 
@@ -276,21 +294,19 @@ The implementation uses the following communication setup:
 
 The UDP payload contains the AVTP packet. UDP therefore provides the network transport, while AVTP and ACF-I²C define the structure and meaning of the transmitted messages.
 
-### 3.6 Packet Structure and Examples
+### 3.7 Packet Structure and Examples
 
 #### Packet Structure
 
-In this project, ACF-I²C messages are transported inside an IEEE 1722 NTSCF frame.
+In this project, ACF-I²C messages are transported inside an IEEE 1722 AVTP frame. Depending on the compile-time configuration, the frame uses either NTSCF or TSCF.
 
-Since UDP encapsulation is used, a UDP encapsulation header is placed before the NTSCF frame.
-
-The implemented packet structure is therefore:
+Since UDP encapsulation is used, a UDP encapsulation header is placed before the AVTP frame. The packet structure is therefore:
 
 ```text
 +----------------------------------+
 | UDP Encapsulation Header         |
 +----------------------------------+
-| NTSCF Header                     |
+| AVTP Header (NTSCF or TSCF)     |
 +----------------------------------+
 | ACF-I²C Message 1                |
 +----------------------------------+
@@ -304,7 +320,7 @@ The implemented packet structure is therefore:
 
 The UDP encapsulation header is only included when UDP encapsulation is enabled.
 
-The NTSCF payload consists of one or more ACF-I²C messages. Each message represents an individual I²C operation or response.
+The AVTP payload consists of one or more ACF-I²C messages. Each message represents an individual I²C operation or response.
 
 The implementation supports up to 64 ACF-I²C messages in one frame. According to the message-size definition used by the implementation, each message occupies 16 bytes.
 
@@ -332,7 +348,7 @@ To write data to an I²C peripheral, the controller creates a sequence of ACF-I�
 | ... | ... | Additional data bytes, if required. |
 | N | CR4 | Ends the I²C transaction with a STOP condition. |
 
-These messages are packed into a single NTSCF frame and transmitted to the target using UDP.
+These messages are packed into a single AVTP frame (NTSCF or TSCF, depending on the configuration) and transmitted to the target using UDP.
 
 The target extracts the ACF-I²C messages, processes the commands and performs the corresponding operations on its local I²C bus.
 
@@ -342,10 +358,10 @@ The packet encoding and decoding are implemented in `i2c1722.c`.
 
 The main functions are:
 
-- `i2c_to_avtp()`: Packs ACF-I²C messages into an NTSCF frame.
+- `i2c_to_avtp()`: Packs ACF-I²C messages into the configured NTSCF or TSCF frame.
 - `avtp_to_i2c()`: Validates a received frame and extracts its ACF-I²C messages.
 
-The encoding function sets the Stream ID, sequence number and NTSCF data length.
+The encoding function sets the Stream ID and sequence number. For TSCF, it also writes the supplied AVTP timestamp. NTSCF does not carry a TSCF timestamp.
 
 The decoding function checks the received frame and verifies that its Stream ID matches the expected communication partner. It then extracts the contained ACF-I²C messages.
 
@@ -408,19 +424,43 @@ The main files are `i2c1722.h` and `i2c1722.c`.
 
 The file `i2c1722.h` provides the public interface of the shared communication implementation.
 
-It includes the required Open1722 header files, which provide the data structures and functions for accessing the IEEE 1722 UDP encapsulation header, NTSCF header and ACF-I²C messages.
+It includes the required Open1722 header files and the generic AVTP codec interfaces. These provide access to the UDP encapsulation header, NTSCF and TSCF headers, and ACF-I²C messages.
 
 The header defines several project-specific configuration parameters:
 
 | Constant / Function | Description |
 |---|---|
-| `I2C1722_UDP_PORT` | UDP port used for communication between controller and target (see Section 3.5). |
+| `I2C1722_UDP_PORT` | UDP port used for communication between controller and target (see Section 3.6). |
 | `I2C1722_CONTROLLER_STREAM_ID` | Stream ID assigned to packets transmitted by the controller. |
 | `I2C1722_TARGET_STREAM_ID` | Stream ID assigned to packets transmitted by the target. |
 | `I2C1722_MAX_MSGS` | Maximum number of ACF-I²C messages contained in one frame (`64`). |
-| `I2C1722_PDU_SIZE(num_msgs)` | Calculates the required buffer size for a packet containing the specified number of messages. |
-| `i2c_to_avtp()` | Converts ACF-I²C messages into an IEEE 1722 NTSCF packet. |
-| `avtp_to_i2c()` | Extracts ACF-I²C messages from a received IEEE 1722 NTSCF packet. |
+| `I2C1722_PDU_SIZE(num_msgs)` / `I2C1722_MAX_PDU_SIZE(num_msgs)` | Calculate packet buffer sizes for the supported header layouts. |
+| `i2c_to_avtp()` | Converts ACF-I²C messages into the configured NTSCF or TSCF packet format. |
+| `avtp_to_i2c()` | Validates and decodes an NTSCF or TSCF packet and extracts its ACF-I²C messages and, for TSCF, its timestamp. |
+
+#### AVTP Format and Version Configuration
+
+The transport format and AVTP version are compile-time settings. The selected values must match on the PC controller and the STM32 target; otherwise, the receiver may interpret the packet using the wrong header layout and reject it.
+
+The supported combinations are:
+
+| Format | Version | Timestamp carried |
+|---|---|---|
+| NTSCF | Version 0 | No TSCF timestamp |
+| NTSCF | Version 1 | No TSCF timestamp |
+| TSCF | Version 0 | 32-bit timestamp |
+| TSCF | Version 1 | 64-bit timestamp |
+
+The configuration is expressed using the format and version constants, for example:
+
+```c
+#define I2C1722_AVTP_FORMAT I2C1722_FORMAT_TSCF
+#define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+```
+
+For NTSCF, select `I2C1722_FORMAT_NTSCF` instead. Both endpoints must use the same format and version, and the affected applications must be rebuilt after changing the settings.
+
+A shared configuration header such as `src/common/avtp_config.h` is the intended single point of configuration. Until that header is integrated into both build targets, ensure that the corresponding compile-time settings in the controller and target remain identical.
 
 #### Transport Interface
 
@@ -450,23 +490,23 @@ The functions construct the required ACF-I²C messages, transmit them through th
 
 The file `i2c1722.c` implements the packet encoding and decoding functions declared in `i2c1722.h`.
 
-The function `i2c_to_avtp()` converts an array of ACF-I²C messages into an IEEE 1722 NTSCF packet.
+The function `i2c_to_avtp()` converts an array of ACF-I²C messages into the configured IEEE 1722 NTSCF or TSCF packet.
 
-First, the required packet size is calculated based on the number of messages and the selected NTSCF header version. The function then checks the input parameters and verifies that the output buffer is sufficiently large.
+First, the required packet size is calculated based on the number of messages and the selected AVTP format and version. The function then checks the input parameters and verifies that the output buffer is sufficiently large.
 
 If UDP encapsulation is enabled, a UDP encapsulation header is initialized and the encapsulation sequence number is set.
 
-Afterwards, the NTSCF header is initialized. The function sets the sequence number and Stream ID before copying the ACF-I²C messages into the NTSCF payload.
+Afterwards, the selected NTSCF or TSCF header is initialized. The function sets the sequence number and Stream ID before copying the ACF-I²C messages into the AVTP payload. For TSCF, it also writes the supplied timestamp.
 
-Finally, the NTSCF data length is set according to the total size of the ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
+Finally, the AVTP data length is set according to the total size of the ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
 
 #### Packet Decoding
 
 The function `avtp_to_i2c()` performs the reverse operation. It receives an IEEE 1722 packet and extracts the ACF-I²C messages contained in its payload.
 
-The function first determines the starting position of the NTSCF header depending on whether UDP encapsulation is enabled.
+The function first determines the starting position of the AVTP header depending on whether UDP encapsulation is enabled.
 
-Next, the received NTSCF header is validated and its Stream ID is compared with the expected Stream ID. If the validation is successful, the sequence number is extracted.
+Next, the selected NTSCF or TSCF header is validated and its Stream ID is compared with the expected Stream ID. If validation is successful, the sequence number is extracted. For TSCF, the timestamp is also returned to the caller.
 
 The function then determines the beginning and length of the ACF payload. Each ACF-I²C message is validated individually and copied into the provided output array.
 
@@ -488,7 +528,7 @@ The remote I²C communication layer provides the interface between the PC applic
 It is responsible for:
 
 - Creating ACF-I²C messages for read, write and combined write/read transactions.
-- Encoding I²C messages into IEEE 1722 NTSCF frames.
+- Encoding I²C messages into the configured IEEE 1722 NTSCF or TSCF frames.
 - Encapsulating the frames in UDP packets.
 - Sending requests to the STM32 target.
 - Receiving and decoding response packets.
@@ -560,7 +600,7 @@ The received packet is passed to `avtp_to_i2c()` from the shared codec implement
 The decoder:
 
 - Removes the UDP encapsulation header.
-- Validates the IEEE 1722 NTSCF frame.
+- Validates the configured IEEE 1722 NTSCF or TSCF frame.
 - Checks the expected controller Stream ID.
 - Extracts the ACF-I²C messages.
 - Retrieves the sequence number.
@@ -593,7 +633,7 @@ The response messages are passed to `i2c_to_avtp()`.
 
 The encoder:
 
-- Creates a new IEEE 1722 NTSCF frame.
+- Creates a new IEEE 1722 NTSCF or TSCF frame, according to the configuration.
 - Adds the UDP encapsulation header.
 - Inserts the response ACF-I²C messages.
 - Assigns the target Stream ID.
@@ -816,7 +856,7 @@ The testing strategy covers the main software components of the project.
 | Listener unit tests | Verify command interpretation and I²C operation handling. | No, when using mocked I²C operations. |
 | Hardware integration tests | Verify communication between PC, STM32 and physical I²C peripherals. | Yes |
 
-The codec tests verify that messages are correctly encoded into and decoded from IEEE 1722 NTSCF frames.
+The codec tests verify encoding and decoding for the supported IEEE 1722 NTSCF and TSCF formats and their Version 0 and Version 1 header layouts. The I²C wrapper tests additionally verify that ACF-I²C messages are carried through the selected format.
 
 The listener tests verify that the STM32 target interprets the ACF-I²C commands correctly and invokes the corresponding I²C operations.
 
@@ -830,7 +870,7 @@ The cases cover:
 
 - The encoded wire format and packet lengths.
 - Round-trip encoding and decoding with and without UDP encapsulation.
-- NTSCF Version 1 header handling.
+- NTSCF and TSCF header handling, including Version 0 and Version 1.
 - Invalid encoder inputs, including null pointers, zero messages and undersized buffers.
 - Invalid decoder inputs, including a mismatched Stream ID, a truncated frame, null pointers and an undersized output array.
 - Rejection of ACF messages that are not ACF-I²C.
