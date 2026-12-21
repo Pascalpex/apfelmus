@@ -30,7 +30,7 @@ jobs:
             projects:
               - name: zephyr
                 remote: zephyrproject-rtos
-                revision: v4.4.0
+                revision: 294c03cd64e69e914e943867bbabc703447df8ff
                 import:
                   name-allowlist:
                     - cmsis
