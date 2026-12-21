@@ -3,6 +3,7 @@
  */
 #include <errno.h>
 #include <string.h>
+#include <stdio.h>
 #include "i2c1722.h"
 
 int i2c_to_avtp(
@@ -86,10 +87,15 @@ int avtp_to_i2c(
 
     case I2C1722_FORMAT_TSCF:
         if (avtp_tscf_decode(
-            pdu, pdu_length, use_udp, stream_id,
-            &acf, &remaining, seq_num, avtp_timestamp) < 0)
+                pdu, pdu_length, use_udp, stream_id,
+                &acf, &remaining, seq_num, avtp_timestamp) < 0)
         {
             return -1;
+        }
+
+        if (avtp_timestamp != NULL) {
+            printf("TSCF RX timestamp: %llu ns\n",
+                (unsigned long long)*avtp_timestamp);
         }
         break;
 

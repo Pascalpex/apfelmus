@@ -224,6 +224,20 @@ static void sync_thread(void *arg1, void *arg2, void *arg3)
     }
 }
 
+static int get_ptp_timestamp(uint64_t *timestamp)
+{
+    struct net_ptp_time now;
+
+    if (ptp_clock_get(ptp_clock, &now) < 0) {
+        return -1;
+    }
+
+    *timestamp = now.second * 1000000000ULL +
+                 now.nanosecond;
+
+    return 0;
+}
+
 
 
 int main(void)
@@ -270,9 +284,19 @@ int main(void)
         /* Run the requests on the I2C bus, one response message per request message */
         size_t rsp_count = i2c_listener_execute(i2c_bus, msgs, rsp_msgs, (size_t)n);
 
+        /* Update the TSCF timestamp using the synchronized PTP clock. */
+        if (I2C1722_AVTP_FORMAT == I2C1722_FORMAT_TSCF) {
+            if (get_ptp_timestamp(&tx_timestamp) < 0) {
+                LOG_ERR("Failed to read PTP clock");
+                continue;
+            }
+        }
+
         // pack the i2C response messages into an ACF-I2C frame and send it back to the requester
         /* Encode and send only if responses exist */
         if (rsp_count > 0) {
+            LOG_INF("TSCF TX timestamp: %llu ns",(unsigned long long)tx_timestamp);
+
             int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, I2C1722_AVTP_FORMAT, I2C1722_AVTP_VERSION, I2C1722_TARGET_STREAM_ID, tx_seq++, tx_timestamp, rsp_msgs, (uint8_t)rsp_count);
             if (rsp_len < 0 ||
                 sendto(fd, tx_buf, (size_t)rsp_len, 0, (struct sockaddr *)&src, src_len) < 0)

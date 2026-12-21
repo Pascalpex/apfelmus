@@ -1,3 +1,4 @@
+
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -12,7 +13,11 @@
 #include "avtp_config.h"
 #include "clock_sync.h"
 
+#define SYNC_INTERVAL_SECONDS 10
 
+/*
+ * Read the controller's clock in nanoseconds.
+ */
 static int get_time_ns(uint64_t *timestamp)
 {
     struct timespec now;
@@ -27,15 +32,20 @@ static int get_time_ns(uint64_t *timestamp)
     return 0;
 }
 
-int clock_sync_run(const char *host)
+/*
+ * Open a connected UDP socket to the target clock sync port.
+ */
+static int open_sync_socket(const char *host)
 {
     char port[6];
+
     snprintf(port, sizeof(port), "%d", I2C1722_SYNC_PORT);
 
     struct addrinfo hints = {
         .ai_family = AF_INET,
         .ai_socktype = SOCK_DGRAM
     };
+
     struct addrinfo *target;
 
     if (getaddrinfo(host, port, &hints, &target) != 0) {
@@ -44,6 +54,7 @@ int clock_sync_run(const char *host)
     }
 
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
     if (fd < 0) {
         perror("Clock sync socket");
         freeaddrinfo(target);
@@ -59,9 +70,33 @@ int clock_sync_run(const char *host)
 
     freeaddrinfo(target);
 
-    struct timeval timeout = {.tv_sec = 2};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    struct timeval timeout = {
+        .tv_sec = 2,
+        .tv_usec = 0
+    };
 
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
+                   &timeout, sizeof(timeout)) < 0) {
+        perror("Clock sync receive timeout");
+        close(fd);
+        return -1;
+    }
+
+    return fd;
+}
+
+/*
+ * Perform one four-timestamp clock measurement.
+ *
+ * T1: Controller sends request
+ * T2: Target receives request
+ * T3: Target sends response
+ * T4: Controller receives response
+ *
+ * Positive offset means target clock is ahead.
+ */
+static int measure_clock(int fd, int64_t *offset, int64_t *delay)
+{
     clock_sync_msg_t request = {
         .magic = CLOCK_SYNC_MAGIC,
         .type = CLOCK_SYNC_TYPE_MEASURE
@@ -69,32 +104,30 @@ int clock_sync_run(const char *host)
 
     if (get_time_ns(&request.t1) < 0) {
         perror("Read controller clock");
-        close(fd);
         return -1;
     }
 
     uint8_t tx_buf[CLOCK_SYNC_MSG_SIZE];
+    uint8_t rx_buf[CLOCK_SYNC_MSG_SIZE];
+
     clock_sync_encode(tx_buf, &request);
 
     if (send(fd, tx_buf, sizeof(tx_buf), 0) < 0) {
         perror("Clock sync send");
-        close(fd);
         return -1;
     }
 
-    uint8_t rx_buf[CLOCK_SYNC_MSG_SIZE];
     ssize_t len = recv(fd, rx_buf, sizeof(rx_buf), 0);
 
     if (len < 0) {
         perror("Clock sync receive");
-        close(fd);
         return -1;
     }
 
     uint64_t t4 = 0;
+
     if (get_time_ns(&t4) < 0) {
         perror("Read controller clock");
-        close(fd);
         return -1;
     }
 
@@ -102,63 +135,126 @@ int clock_sync_run(const char *host)
 
     if (clock_sync_decode(rx_buf, (size_t)len, &response) < 0) {
         fprintf(stderr, "Invalid clock sync response\n");
-        close(fd);
         return -1;
     }
 
-    if (response.type != CLOCK_SYNC_TYPE_MEASURE) {
-        fprintf(stderr, "Unexpected clock sync response type\n");
-        close(fd);
+    if (response.type != CLOCK_SYNC_TYPE_MEASURE ||
+        response.t1 != request.t1) {
+        fprintf(stderr, "Invalid or mismatched clock sync response\n");
         return -1;
     }
 
-    printf("T1 controller: %llu ns\n", (unsigned long long)request.t1);
-    printf("T2 target:     %llu ns\n", (unsigned long long)response.t2);
-    printf("T3 target:     %llu ns\n", (unsigned long long)response.t3);
-    printf("T4 controller: %llu ns\n", (unsigned long long)t4);
-
-    int64_t offset =
+    *offset =
         ((int64_t)response.t2 - (int64_t)request.t1 +
          (int64_t)response.t3 - (int64_t)t4) / 2;
 
-    int64_t delay =
+    *delay =
         ((int64_t)t4 - (int64_t)request.t1) -
         ((int64_t)response.t3 - (int64_t)response.t2);
 
-    printf("Clock sync measurement:\n");
-    printf("  Target offset: %lld ns\n", (long long)offset);
-    printf("  Network delay: %lld ns\n", (long long)delay);
-
-        if (delay < 0) {
+    if (*delay < 0) {
         fprintf(stderr, "Invalid negative network delay\n");
-        close(fd);
         return -1;
     }
 
-    clock_sync_msg_t set_request = {
+    return 0;
+}
+
+/*
+ * Send a SET request to adjust the target clock.
+ *
+ * Half the measured network delay is added to compensate
+ * for the estimated one-way transmission time.
+ */
+static int set_target_clock(int fd, int64_t delay)
+{
+    clock_sync_msg_t request = {
         .magic = CLOCK_SYNC_MAGIC,
         .type = CLOCK_SYNC_TYPE_SET
     };
 
-    /* Estimate controller time when the SET packet reaches the target. */
-    if (get_time_ns(&set_request.t1) < 0) {
+    if (get_time_ns(&request.t1) < 0) {
         perror("Read controller clock");
-        close(fd);
         return -1;
     }
 
-    set_request.t1 += (uint64_t)(delay / 2);
+    request.t1 += (uint64_t)(delay / 2);
 
-    clock_sync_encode(tx_buf, &set_request);
+    uint8_t tx_buf[CLOCK_SYNC_MSG_SIZE];
+
+    clock_sync_encode(tx_buf, &request);
 
     if (send(fd, tx_buf, sizeof(tx_buf), 0) < 0) {
-        perror("Clock sync set");
-        close(fd);
+        perror("Clock sync SET");
         return -1;
     }
 
-    printf("Sent clock SET request: %llu ns\n",
-           (unsigned long long)set_request.t1);
+    return 0;
+}
+
+/*
+ * Perform one synchronization cycle:
+ * measure the clock offset and set the target clock.
+ */
+static int synchronize_once(int fd, unsigned int cycle)
+{
+    int64_t offset;
+    int64_t delay;
+
+    printf("\n==================================\n");
+    printf("Synchronization cycle %u\n", cycle);
+    printf("==================================\n");
+
+    if (measure_clock(fd, &offset, &delay) < 0) {
+        return -1;
+    }
+
+    printf("  Target offset: %lld ns\n", (long long)offset);
+    printf("  Network delay: %lld ns\n", (long long)delay);
+
+    if (set_target_clock(fd, delay) < 0) {
+        return -1;
+    }
+
+    printf("  Target clock synchronized.\n");
+
+    return 0;
+}
+
+/*
+ * Continuous clock synchronization.
+ *
+ * Runs until interrupted with Ctrl+C.
+ */
+int clock_sync_run(const char *host)
+{
+    int fd = open_sync_socket(host);
+
+    if (fd < 0) {
+        return -1;
+    }
+
+    printf("Continuous clock synchronization with %s\n", host);
+    printf("Synchronization interval: %d seconds\n",
+           SYNC_INTERVAL_SECONDS);
+    printf("Press Ctrl+C to stop.\n");
+
+    unsigned int cycle = 1;
+
+    while (1) {
+        if (synchronize_once(fd, cycle) < 0) {
+            fprintf(stderr, "Synchronization cycle %u failed.\n",
+                    cycle);
+        }
+
+        cycle++;
+
+        printf("\nNext synchronization in %d seconds...\n",
+               SYNC_INTERVAL_SECONDS);
+        fflush(stdout);
+
+        sleep(SYNC_INTERVAL_SECONDS);
+    }
 
     close(fd);
     return 0;
