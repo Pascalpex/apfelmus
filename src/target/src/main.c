@@ -295,15 +295,18 @@ int main(void)
         // pack the i2C response messages into an ACF-I2C frame and send it back to the requester
         /* Encode and send only if responses exist */
         if (rsp_count > 0) {
-            LOG_INF("TSCF TX timestamp: %llu ns",(unsigned long long)tx_timestamp);
+            // LOG_INF("TSCF TX timestamp: %llu ns",(unsigned long long)tx_timestamp);
 
-            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, I2C1722_AVTP_FORMAT, I2C1722_AVTP_VERSION, I2C1722_TARGET_STREAM_ID, tx_seq++, tx_timestamp, rsp_msgs, (uint8_t)rsp_count);
+            uint32_t current_seq = tx_seq++;
+            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, I2C1722_AVTP_FORMAT, I2C1722_AVTP_VERSION, I2C1722_TARGET_STREAM_ID, current_seq, tx_timestamp, rsp_msgs, (uint8_t)rsp_count);
             if (rsp_len < 0 ||
                 sendto(fd, tx_buf, (size_t)rsp_len, 0, (struct sockaddr *)&src, src_len) < 0)
             {
                 LOG_ERR("Sending response failed: %d", errno);
                 continue;
             }
+            // LOG_INF("TSCF TX seq=%u timestamp=%llu ns", current_seq, (unsigned long long)tx_timestamp);
+
             LOG_INF("Response seq=%u sent to %s: %d ACF_I2C message(s)", tx_seq - 1, ip, (int)rsp_count);
         }
     }

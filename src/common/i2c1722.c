@@ -93,10 +93,12 @@ int avtp_to_i2c(
             return -1;
         }
 
-        if (avtp_timestamp != NULL) {
-            printf("TSCF RX timestamp: %llu ns\n",
-                (unsigned long long)*avtp_timestamp);
-        }
+    //     if (avtp_timestamp != NULL) {
+    //         printf("TSCF RX seq=%u timestamp=%llu ns\n",
+    //            *seq_num,
+    //            (unsigned long long)*avtp_timestamp);
+    // }
+
         break;
 
     default:
