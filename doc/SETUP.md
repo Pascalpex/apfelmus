@@ -16,10 +16,12 @@ The board firmware is built with Zephyr (Windows or Linux). The controller is a 
 
 ## Windows
 
-The repository is outside the Zephyr workspace, so tell west where Zephyr is:
+Activate the Zephyr virtual environment. The repository is outside the Zephyr workspace, so also tell west where Zephyr is:
 ```powershell
+~\zephyrproject\.venv\Scripts\Activate.ps1
 $env:ZEPHYR_BASE = "$HOME\zephyrproject\zephyr"
 ```
+If PowerShell refuses to run the script, allow it once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 Build and flash (from the repository root):
 ```powershell
@@ -70,6 +72,7 @@ Example: `./controller apfelmus.local fram_write TEST`
 
 | Symptom | Cause / fix |
 |---|---|
+| `west` is not recognized / `command not found` | The Zephyr virtual environment is not activated. |
 | `west: unknown command "build"` | `ZEPHYR_BASE` is not set. |
 | `STM32_Programmer_CLI.exe not found` | STM32CubeProgrammer is not installed or not in its default location. |
 | `make`: `The system cannot find the file specified` | The controller does not build on Windows, use WSL. |
