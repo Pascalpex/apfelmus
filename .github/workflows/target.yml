@@ -76,6 +76,19 @@ jobs:
           app-path: app
           toolchains: arm-zephyr-eabi
 
+      - name: Apply STM32F4 PTP patch
+        run: |
+          cd zephyr
+          PATCH=../app/zephyr-stm32f4-ptp.patch
+
+          if git apply --reverse --check "$PATCH"; then
+            echo "PTP patch is already applied."
+          else
+            git apply --check "$PATCH"
+            git apply "$PATCH"
+            echo "PTP patch applied."
+          fi
+
       - name: Build firmware with West
         run: |
           west build -p always -b $BOARD app/src/target
