@@ -51,6 +51,7 @@ target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_sources(app PRIVATE
     src/main.c
     src/i2c_listener.c
+    src/gbb_listener.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../common/i2c1722.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../common/gbb1722.c
 )
