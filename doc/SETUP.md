@@ -53,7 +53,7 @@ cd src/controller && make
 ## Controller Commands
 
 ```bash
-./controller <board-ip-or-hostname> <command> [option]
+./controller <--acf | --gbb> <board-ip-or-hostname> <command> [option]
 ```
 `<board-ip-or-hostname>` is the static IP or, with DHCP, `apfelmus.local` (on Linux/WSL this needs `libnss-mdns`).
 
@@ -66,7 +66,9 @@ cd src/controller && make
 | `fram_write` | `[text]`, default `HELLO` | MB85RC256V FRAM (`0x50`) | Writes the text to FRAM address `0x0010`. |
 | `fram_read` | `[len]`, 1–256, default 5 | MB85RC256V FRAM (`0x50`) | Reads `len` bytes from FRAM address `0x0010` and prints them as hex and text. |
 
-Example: `./controller apfelmus.local fram_write TEST`
+`--acf` sends ACF_I2C messages (one per bus event), `--gbb` sends ACF_GBB messages (one per transaction). One of them is required.
+
+Example: `./controller --acf apfelmus.local fram_write TEST`
 
 ## Troubleshooting
 

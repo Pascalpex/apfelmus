@@ -29,7 +29,8 @@
  */
 
 /*
- * Controller (laptop): accesses I2C peripherals on the target over IEEE 1722 (ACF_I2C).
+ * Controller (laptop): accesses I2C peripherals on the target over IEEE 1722
+ * (ACF_I2C with --acf, ACF_GBB with --gbb).
  * The target only replays the bus primitives, all device knowledge lives here:
  *   udp_link.c  transport (1722 over UDP)
  *   fram.c      MB85RC256V FRAM
@@ -171,21 +172,36 @@ static void sensor_loop(struct i2c1722_link *link, void (*read_sensor)(struct i2
 
 int main(int argc, char *argv[])
 {
-    if (argc < 3)
+    enum i2c1722_protocol protocol = I2C1722_PROTOCOL_ACF_I2C;
+
+    if (argc >= 2 && strcmp(argv[1], "--acf") == 0)
     {
-        fprintf(stderr, "Usage: %s <target-ip-or-hostname> "
+        protocol = I2C1722_PROTOCOL_ACF_I2C;
+    }
+    else if (argc >= 2 && strcmp(argv[1], "--gbb") == 0)
+    {
+        protocol = I2C1722_PROTOCOL_GBB;
+    }
+    else
+    {
+        argc = 0; /* missing or unknown protocol: print the usage */
+    }
+    if (argc < 4)
+    {
+        fprintf(stderr, "Usage: %s <--acf | --gbb> <target-ip-or-hostname> "
                         "<oled | display | bh1750 | mpu6050 | fram_write [text] | fram_read [len]>\n",
                 argv[0]);
         return 1;
     }
-    const char *cmd = argv[2];
-    const char *arg = argc > 3 ? argv[3] : NULL;
+    const char *cmd = argv[3];
+    const char *arg = argc > 4 ? argv[4] : NULL;
 
     struct i2c1722_link link;
-    if (udp_link_open(&link, argv[1]) != 0)
+    if (udp_link_open(&link, argv[2]) != 0)
     {
         return 1;
     }
+    link.protocol = protocol;
 
     if (strcmp(cmd, "fram_write") == 0)
     {
