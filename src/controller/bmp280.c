@@ -1,6 +1,8 @@
 /*
  * bmp280.c - BMP280 / BME280 pressure, temperature (and humidity) sensor over the remote I2C API
  */
+#define _DEFAULT_SOURCE
+
 #include <unistd.h>
 
 #include "bmp280.h"

@@ -1,6 +1,8 @@
 /*
  * bmp180.c - BMP180 pressure/temperature sensor over the remote I2C API
  */
+#define _DEFAULT_SOURCE
+
 #include <unistd.h>
 
 #include "bmp180.h"
