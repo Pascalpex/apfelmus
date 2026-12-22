@@ -108,6 +108,12 @@ int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t str
  * One transaction must fit into one frame (see I2C1722_MAX_MSGS).
  */
 
+/** Message format used by the remote I2C API. */
+enum i2c1722_protocol {
+    I2C1722_PROTOCOL_ACF_I2C = 0, /* one ACF_I2C message per bus event (9.4.16) */
+    I2C1722_PROTOCOL_GBB = 1,     /* one ACF_GBB message per transaction (9.4.14, Annex M) */
+};
+
 struct i2c1722_link {
     /* Sends one frame. Returns 0 or a negative errno. */
     int (*send)(void *ctx, const uint8_t *pdu, size_t len);
@@ -115,6 +121,7 @@ struct i2c1722_link {
     int (*recv)(void *ctx, uint8_t *pdu, size_t max_len);
     void *ctx;       /* passed to send/recv, e.g. the socket fd */
     int use_udp;     /* non-zero: frames carry the 1722 UDP encapsulation header */
+    enum i2c1722_protocol protocol; /* message format, I2C1722_PROTOCOL_ACF_I2C by default */
 
     /* Managed by the library, initialize to 0 */
     uint32_t seq;    /* sequence number of the next frame */

@@ -44,7 +44,7 @@ lines in `target/prj.conf`.
 ```bash
 cd src/controller
 make
-./controller --acf apfelmus.local <command>   # or the board's IP address
+./controller --acf apfelmus.local <command>   # or --gbb; or the board's IP address
 ```
 
 | Command | What it does |

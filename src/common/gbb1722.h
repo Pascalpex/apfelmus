@@ -41,6 +41,8 @@
 extern "C" {
 #endif
 
+struct i2c1722_link;
+
 /**
  * Maximum payload of one ACF_GBB message in bytes: 511 quadlets
  * (9-bit acf_msg_length) minus the ACF_GBB header.
@@ -59,6 +61,14 @@ extern "C" {
  */
 #define GBB1722_PDU_SIZE(payload_len) \
     (AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V0 + GBB1722_MSG_SIZE(payload_len))
+
+/**
+ * Maximum payload of one ACF_GBB message sent or received by gbb1722_write()
+ * and gbb1722_write_read(): the frame has to fit into one UDP datagram on
+ * Ethernet (1500 - 20 IPv4 - 8 UDP = 1472 bytes) without IP fragmentation.
+ */
+#define GBB1722_LINK_MAX_PAYLOAD (1472 - AVTP_UDP_HEADER_LEN - AVTP_NTSCF_HEADER_LEN_V0 - \
+                                  AVTP_GBB_HEADER_LEN)
 
 /**
  * Creates an ACF_GBB write request (op = 1). The payload contains the target
@@ -147,6 +157,39 @@ int gbb_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint64_t stream_id, 
  */
 int avtp_to_gbb(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t stream_id,
                 const Avtp_Gbb_t **msg, uint32_t *seq_num);
+
+/**
+ * Writes len bytes to the device addr on bus bus_id with one ACF_GBB write
+ * request and waits for the write response.
+ *
+ * @param link Link to the target.
+ * @param bus_id Value of the byte_bus_id field.
+ * @param addr 7-bit I2C target address.
+ * @param buf Bytes to write.
+ * @param len Number of bytes in buf.
+ * @returns 0 on success, -EIO if the response has err set, -ETIMEDOUT if no
+ *          response arrived, -EINVAL if the request does not fit into one frame.
+ */
+int gbb1722_write(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr, const uint8_t *buf,
+                  size_t len);
+
+/**
+ * Writes wlen bytes and then reads rlen bytes from the device addr on bus
+ * bus_id with one ACF_GBB read request and waits for the read response.
+ *
+ * @param link Link to the target.
+ * @param bus_id Value of the byte_bus_id field.
+ * @param addr 7-bit I2C target address.
+ * @param wbuf Bytes to write before the read. May be NULL if wlen is 0.
+ * @param wlen Number of bytes in wbuf.
+ * @param rbuf Buffer for the read bytes.
+ * @param rlen Number of bytes to read.
+ * @returns 0 on success, -EIO if the response has err set or does not carry
+ *          rlen bytes, -ETIMEDOUT if no response arrived, -EINVAL if the
+ *          request or the response does not fit into one frame.
+ */
+int gbb1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
+                       const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen);
 
 #ifdef __cplusplus
 }

@@ -34,6 +34,7 @@
 #include <errno.h>
 #include <string.h>
 #include "i2c1722.h"
+#include "gbb1722.h"
 
 int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_version,
                 uint64_t stream_id, uint32_t seq_num, const Avtp_I2C_t *msgs, uint8_t num_msgs)
@@ -253,6 +254,10 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
 int i2c1722_write(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                   const uint8_t *buf, size_t len)
 {
+    if (link->protocol == I2C1722_PROTOCOL_GBB)
+    {
+        return gbb1722_write(link, bus_id, addr, buf, len);
+    }
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
     int n = build_write(req, ++link->txn, bus_id, addr, buf, len);
     return request(link, req, n, NULL, 0);
@@ -267,6 +272,10 @@ int i2c1722_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
 int i2c1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                        const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen)
 {
+    if (link->protocol == I2C1722_PROTOCOL_GBB)
+    {
+        return gbb1722_write_read(link, bus_id, addr, wbuf, wlen, rbuf, rlen);
+    }
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
     int n = build_write_read(req, ++link->txn, bus_id, addr, wbuf, wlen, rlen);
     return request(link, req, n, rbuf, rlen);

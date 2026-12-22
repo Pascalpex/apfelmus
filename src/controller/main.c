@@ -30,7 +30,7 @@
 
 /*
  * Controller (laptop): accesses I2C peripherals on the target over IEEE 1722
- * (ACF_I2C with --acf; --gbb for ACF_GBB is not supported yet).
+ * (ACF_I2C with --acf, ACF_GBB with --gbb).
  * The target only replays the bus primitives, all device knowledge lives here:
  *   udp_link.c  transport (1722 over UDP)
  *   fram.c      MB85RC256V FRAM
@@ -172,15 +172,15 @@ static void sensor_loop(struct i2c1722_link *link, void (*read_sensor)(struct i2
 
 int main(int argc, char *argv[])
 {
-    int use_gbb = 0;
+    enum i2c1722_protocol protocol = I2C1722_PROTOCOL_ACF_I2C;
 
     if (argc >= 2 && strcmp(argv[1], "--acf") == 0)
     {
-        use_gbb = 0;
+        protocol = I2C1722_PROTOCOL_ACF_I2C;
     }
     else if (argc >= 2 && strcmp(argv[1], "--gbb") == 0)
     {
-        use_gbb = 1;
+        protocol = I2C1722_PROTOCOL_GBB;
     }
     else
     {
@@ -193,11 +193,6 @@ int main(int argc, char *argv[])
                 argv[0]);
         return 1;
     }
-    if (use_gbb)
-    {
-        fprintf(stderr, "GBB is not supported yet, use --acf\n");
-        return 1;
-    }
     const char *cmd = argv[3];
     const char *arg = argc > 4 ? argv[4] : NULL;
 
@@ -206,6 +201,7 @@ int main(int argc, char *argv[])
     {
         return 1;
     }
+    link.protocol = protocol;
 
     if (strcmp(cmd, "fram_write") == 0)
     {

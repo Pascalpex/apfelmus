@@ -66,7 +66,7 @@ cd src/controller && make
 | `fram_write` | `[text]`, default `HELLO` | MB85RC256V FRAM (`0x50`) | Writes the text to FRAM address `0x0010`. |
 | `fram_read` | `[len]`, 1–256, default 5 | MB85RC256V FRAM (`0x50`) | Reads `len` bytes from FRAM address `0x0010` and prints them as hex and text. |
 
-`--acf` sends ACF_I2C messages. `--gbb` (GBB messages) is reserved and not supported yet. One of them is required.
+`--acf` sends ACF_I2C messages (one per bus event), `--gbb` sends ACF_GBB messages (one per transaction). One of them is required.
 
 Example: `./controller --acf apfelmus.local fram_write TEST`
 
