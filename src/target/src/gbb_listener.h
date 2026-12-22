@@ -46,18 +46,26 @@
 extern "C" {
 #endif
 
+/** Maximum number of bytes one read request can read. */
+#define GBB_LISTENER_MAX_READ 256
+
 /**
  * Executes one ACF_GBB request on the I2C bus and creates its response.
  *
  * Write requests (op = 1) write the payload after the target address byte to
- * the target. Requests that cannot be executed are answered with err = 1:
- * an unknown byte_bus_id, segmented requests (ms or segment_num set), a
- * missing target address byte, a set rd bit, a bus error (e.g. NACK) and,
- * for now, read requests (op = 0).
+ * the target. Read requests (op = 0) write the payload after the target
+ * address byte (if any) and then read read_size bytes, which are returned in
+ * the response.
+ *
+ * Requests that cannot be executed are answered with err = 1: an unknown
+ * byte_bus_id, segmented requests (ms or segment_num set), a missing target
+ * address byte, a wrong rd bit, a read_size of 0 or above
+ * GBB_LISTENER_MAX_READ, and bus errors (e.g. NACK).
  *
  * @param i2c_dev I2C bus of the target (byte_bus_id 0).
  * @param request ACF_GBB request, validated with Avtp_Gbb_IsValid().
- * @param response Buffer for the response message.
+ * @param response Buffer for the response message, at least
+ *                 GBB1722_MSG_SIZE(GBB_LISTENER_MAX_READ) bytes for read requests.
  * @param response_size Size of response in bytes.
  * @returns Length of the response in bytes, or -1 if the message is not a
  *          request (rsp set) or the response does not fit into response.
