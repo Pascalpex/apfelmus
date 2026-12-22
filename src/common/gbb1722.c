@@ -92,6 +92,32 @@ int gbb_build_write_read(uint8_t *buf, size_t buf_size, uint8_t txn, uint16_t bu
     return build_request(buf, buf_size, 0, txn, bus_id, addr, wdata, wlen, (uint16_t)rlen);
 }
 
+int gbb_build_response(uint8_t *buf, size_t buf_size, const Avtp_Gbb_t *req, bool err,
+                       const uint8_t *data, size_t len)
+{
+    if (buf == NULL || req == NULL || (len > 0 && data == NULL) || len > GBB1722_MAX_PAYLOAD ||
+        buf_size < GBB1722_MSG_SIZE(len))
+    {
+        return -1;
+    }
+
+    Avtp_Gbb_t *msg = (Avtp_Gbb_t *)buf;
+    Avtp_Gbb_Init(msg);
+    Avtp_Gbb_SetByteBusId(msg, Avtp_Gbb_GetByteBusId(req));
+    Avtp_Gbb_SetTransactionNum(msg, Avtp_Gbb_GetTransactionNum(req));
+    Avtp_Gbb_SetOp(msg, Avtp_Gbb_IsOp(req));
+    Avtp_Gbb_SetRsp(msg, true);
+    Avtp_Gbb_SetErr(msg, err);
+
+    if (len > 0)
+    {
+        memcpy(msg->payload, data, len);
+    }
+    Avtp_Gbb_SetPayloadLength(msg, (uint16_t)len);
+
+    return (int)GBB1722_MSG_SIZE(len);
+}
+
 int gbb_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint64_t stream_id, uint32_t seq_num,
                 const uint8_t *msg, size_t msg_len)
 {

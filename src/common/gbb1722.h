@@ -97,6 +97,24 @@ int gbb_build_write_read(uint8_t *buf, size_t buf_size, uint8_t txn, uint16_t bu
                          uint8_t addr, const uint8_t *wdata, size_t wlen, size_t rlen);
 
 /**
+ * Creates the ACF_GBB response to a request (rsp = 1). The fields
+ * transaction_num, byte_bus_id and op are copied from the request. The
+ * payload contains the read data of a read response and is empty for a write
+ * response. See IEEE Std. 1722-2025, Figures M.4 and M.8.
+ *
+ * @param buf Buffer for the message, at least GBB1722_MSG_SIZE(len) bytes.
+ * @param buf_size Size of buf in bytes.
+ * @param req ACF_GBB request to answer.
+ * @param err Value of the err field: true if the request failed.
+ * @param data Read data. May be NULL if len is 0.
+ * @param len Number of bytes in data. If err is set, this can be less than the
+ *            requested read_size (Annex M, Note in M.2.3).
+ * @returns Length of the message in bytes, or -1 on invalid arguments.
+ */
+int gbb_build_response(uint8_t *buf, size_t buf_size, const Avtp_Gbb_t *req, bool err,
+                       const uint8_t *data, size_t len);
+
+/**
  * Creates an IEEE 1722 frame with an NTSCF version 0 header that carries one
  * ACF_GBB message.
  *
