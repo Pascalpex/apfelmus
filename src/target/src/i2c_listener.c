@@ -101,28 +101,26 @@ static uint8_t bus_error_to_exception(int ret)
  * Number of bytes to read for the read starting at requests[index]:
  * the CR6 messages that follow plus the final CR7.
  */
-static size_t count_reads(const Avtp_I2C_t *requests,
-                          size_t num_requests,
-                          size_t index)
+static bool count_reads(const Avtp_I2C_t *requests, size_t num_requests,
+                        size_t index, size_t *count)
 {
-    size_t n = 0;
+    *count = 0;
 
     for (size_t i = index; i < num_requests; i++) {
         uint8_t code = Avtp_I2C_GetI2CCode(&requests[i]);
 
-        if (code == AVTP_I2C_CODE_CR6) {
-            n++;
-        } else if (code == AVTP_I2C_CODE_CR7) {
-            n++;
-            return n;
+        if (code == AVTP_I2C_CODE_CR6 || code == AVTP_I2C_CODE_CR7) {
+            (*count)++;
+
+            if (code == AVTP_I2C_CODE_CR7) {
+                return true;
+            }
         } else {
-            /* Invalid read sequence: CR7 was expected. */
-            return 0;
+            break;
         }
     }
 
-    /* No final CR7 was found. */
-    return 0;
+    return false;
 }
 
 /**
@@ -193,23 +191,30 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
     case AVTP_I2C_CODE_CR6: /* read one byte */
     case AVTP_I2C_CODE_CR7: /* read last byte, NACK + STOP */
-        if (!t->read) {
-            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* read byte in the write phase */
+    {
+        size_t n;
+
+        /* The read sequence must contain a final CR7. */
+        if (!count_reads(requests, num_requests, index, &n)) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR;
             break;
         }
-        /* First read of this phase: execute the transaction on the bus */
+
+        /* Make sure the requested read fits into the buffer. */
+        if (n > READ_BUF_SIZE) {
+            exc = I2C1722_EXC_NO_BUFFER;
+            break;
+        }
+
+        /* First read of this phase: execute the transaction on the bus. */
         if (t->read_pos >= t->read_length) {
-            size_t n = count_reads(requests, num_requests, index);
-            if (n > READ_BUF_SIZE) {
-                exc = I2C1722_EXC_NO_BUFFER;
-                break;
-            }
             if (t->write_length > 0) {
-                ret = i2c_write_read(i2c_dev, t->address, t->write_data, t->write_length,
-                                     t->read_data, n);
+                ret = i2c_write_read(i2c_dev, t->address, t->write_data,
+                                     t->write_length, t->read_data, n);
             } else {
                 ret = i2c_read(i2c_dev, t->read_data, (uint32_t)n, t->address);
             }
+
             if (ret < 0) {
                 rsp_code = AVTP_I2C_CODE_TR1;
                 exc = bus_error_to_exception(ret);
@@ -223,10 +228,12 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
         rsp_code = AVTP_I2C_CODE_TR3;
         rsp_data = t->read_data[t->read_pos++];
+
         if (code == AVTP_I2C_CODE_CR7) {
             t->active = false; /* STOP */
         }
         break;
+    }
 
     case AVTP_I2C_CODE_CR4: /* STOP: execute the buffered write */
         if (!t->read && t->write_length > 0) {

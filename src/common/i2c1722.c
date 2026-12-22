@@ -33,86 +33,131 @@
  */
 #include <errno.h>
 #include <string.h>
+#include <stdio.h>
 #include "i2c1722.h"
 
-int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, uint8_t ntscf_version,
-                uint64_t stream_id, uint32_t seq_num, const Avtp_I2C_t *msgs, uint8_t num_msgs)
+int i2c_to_avtp(
+    uint8_t *pdu,
+    size_t pdu_size,
+    int use_udp,
+    i2c1722_format_t format,
+    uint8_t avtp_version,
+    uint64_t stream_id,
+    uint32_t seq_num,
+    uint64_t avtp_timestamp,
+    const Avtp_I2C_t *msgs,
+    uint8_t num_msgs)
 {
-    size_t offset = use_udp ? AVTP_UDP_HEADER_LEN : 0;
-    size_t cf_header_len = (ntscf_version == AVTPDU_VERSION_1) ? AVTP_NTSCF_HEADER_LEN_V1
-                                                               : AVTP_NTSCF_HEADER_LEN_V0;
+
+    if (msgs == NULL || num_msgs == 0)
+    {
+        return -1;
+    }
+
     size_t acf_len = (size_t)num_msgs * AVTP_I2C_HEADER_LEN;
 
-    size_t max_acf_len =
-        (1U << Avtp_NtscfFieldDescV0[AVTP_NTSCF_FIELD_NTSCF_DATA_LENGTH].bits) - 1;
-
-    if (pdu == NULL || msgs == NULL || num_msgs == 0 || acf_len > max_acf_len ||
-        pdu_size < offset + cf_header_len + acf_len)
+    // Select the generic AVTP codec; I2C messages are the shared payload.
+    switch (format)
     {
-        return -1;
+    case I2C1722_FORMAT_NTSCF:
+        return avtp_ntscf_encode(
+            pdu, pdu_size, use_udp, avtp_version,
+            stream_id, seq_num,
+            (const uint8_t *)msgs, acf_len);
+
+    case I2C1722_FORMAT_TSCF:
+        return avtp_tscf_encode(
+            pdu, pdu_size, use_udp, avtp_version,
+            stream_id, seq_num, avtp_timestamp,
+            (const uint8_t *)msgs, acf_len);
+
+    default:
+        return -1; // Reject unknown transport formats.
     }
-
-    // 1. UDP encapsulation header
-    if (use_udp)
-    {
-        //initialize the UDP encapsulation header and the encapsulation sequence number
-        Avtp_Udp_Init((Avtp_Udp_t *)pdu);
-        Avtp_Udp_SetEncapsulationSeqNo((Avtp_Udp_t *)pdu, seq_num);
-    }
-
-    // 2. NTSCF header (set sequence number, stramID and header format version)
-    Avtp_Ntscf_t *ntscf = (Avtp_Ntscf_t *)(pdu + offset);
-    Avtp_Ntscf_Init(ntscf, ntscf_version);
-    Avtp_Ntscf_SetSequenceNum(ntscf, seq_num);
-    Avtp_Ntscf_SetStreamId(ntscf, stream_id);
-
-    // 3. ACF_I2C messages (the messages array is copied directly after the NTSCF header into the PDU)
-    memcpy((uint8_t *)ntscf + cf_header_len, msgs, acf_len);
-
-    // 4. NTSCF data length
-    Avtp_Ntscf_SetNtscfDataLength(ntscf, (uint16_t)acf_len);
-
-    // returns the PDU length
-    return (int)(offset + cf_header_len + acf_len);
 }
 
-int avtp_to_i2c(const uint8_t *pdu, size_t pdu_length, int use_udp, uint64_t stream_id,
-                Avtp_I2C_t *msgs, uint8_t max_msgs, uint32_t *seq_num)
+
+
+
+int avtp_to_i2c(
+    const uint8_t *pdu,
+    size_t pdu_length,
+    int use_udp,
+    i2c1722_format_t format,
+    uint64_t stream_id,
+    Avtp_I2C_t *msgs,
+    uint8_t max_msgs,
+    uint32_t *seq_num, 
+    uint64_t *avtp_timestamp)
 {
-    //parsing starts after the UDP header if use_udp is true, otherwise it starts at the beginning of the PDU
-    size_t offset = use_udp ? AVTP_UDP_HEADER_LEN : 0;
+    const uint8_t *acf = NULL;
+    size_t remaining = 0;
 
-    // Checks mandatory pointers and the minimum length
-    if (pdu == NULL || msgs == NULL || seq_num == NULL || pdu_length < offset)
+    if (msgs == NULL || seq_num == NULL || max_msgs == 0)
+    {
+        return -1;
+    }
+    
+    if (avtp_timestamp != NULL) 
+    {
+        *avtp_timestamp = 0;  // NTSCF has no TSCF timestamp.
+    }
+
+    // Decode the selected AVTP transport format.
+    switch (format)
+    {
+    case I2C1722_FORMAT_NTSCF:
+        if (avtp_ntscf_decode(
+                pdu, pdu_length, use_udp, stream_id,
+                &acf, &remaining, seq_num) < 0)
+        {
+            return -1;
+        }
+        break;
+
+    case I2C1722_FORMAT_TSCF:
+        if (avtp_tscf_decode(
+                pdu, pdu_length, use_udp, stream_id,
+                &acf, &remaining, seq_num, avtp_timestamp) < 0)
+        {
+            return -1;
+        }
+
+    //     if (avtp_timestamp != NULL) {
+    //         printf("TSCF RX seq=%u timestamp=%llu ns\n",
+    //            *seq_num,
+    //            (unsigned long long)*avtp_timestamp);
+    // }
+
+        break;
+
+    default:
+        return -1; // Reject unknown transport formats.
+    }
+
+    // Each I2C ACF message must occupy exactly one fixed-size entry.
+    if (remaining % AVTP_I2C_HEADER_LEN != 0)
     {
         return -1;
     }
 
-    // Checks the NTSCF header and the stream ID
-    const Avtp_Ntscf_t *ntscf = (const Avtp_Ntscf_t *)(pdu + offset);
-    if (!Avtp_Ntscf_IsValid(ntscf, pdu_length - offset) ||
-        Avtp_Ntscf_GetStreamId(ntscf) != stream_id)
-    {
-        return -1;
-    }
-    *seq_num = Avtp_Ntscf_GetSequenceNum(ntscf); //extracts the sequence number from the NTSCF header
-
-    //ACF payload
-    const uint8_t *acf = (const uint8_t *)ntscf + Avtp_Ntscf_GetHeaderLen(ntscf);
-    size_t remaining = Avtp_Ntscf_GetNtscfDataLength(ntscf);
+    // Validate and copy individual I2C ACF messages.
     uint8_t n = 0;
 
     while (remaining > 0)
     {
-        if (n >= max_msgs || !Avtp_I2C_IsValid((const Avtp_I2C_t *)acf, remaining))
+        if (n >= max_msgs ||
+            !Avtp_I2C_IsValid((const Avtp_I2C_t *)acf, remaining))
         {
             return -1;
         }
+
         memcpy(&msgs[n++], acf, AVTP_I2C_HEADER_LEN);
+
         acf += AVTP_I2C_HEADER_LEN;
         remaining -= AVTP_I2C_HEADER_LEN;
     }
-    // returns the number of ACF_I2C messages extracted from the PDU
+
     return n;
 }
 
@@ -133,7 +178,7 @@ static int build_write(Avtp_I2C_t *msgs, uint8_t txn, uint16_t bus_id, uint8_t a
 {
     size_t n = 0;
 
-    if (len + 2 > I2C1722_MAX_MSGS)
+    if (len > I2C1722_MAX_MSGS - 2)
     {
         return -1;
     }
@@ -156,7 +201,9 @@ static int build_write_read(Avtp_I2C_t *msgs, uint8_t txn, uint16_t bus_id, uint
 {
     size_t n = 0;
 
-    if (rlen == 0 || wlen + rlen + 2 > I2C1722_MAX_MSGS)
+    if (rlen == 0 ||
+        wlen > I2C1722_MAX_MSGS - 2 ||
+        rlen > I2C1722_MAX_MSGS - 2 - wlen)
     {
         return -1;
     }
@@ -210,21 +257,31 @@ static int parse_response(const Avtp_I2C_t *rsp, int n, uint8_t *rdata, size_t r
 static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
                    uint8_t *rdata, size_t rlen)
 {
-    uint8_t pdu[I2C1722_PDU_SIZE(I2C1722_MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)]; // Supports both formats.
     Avtp_I2C_t rsp[I2C1722_MAX_MSGS];
+    uint64_t rsp_timestamp = 0;  // Stores the timestamp received in the response.
 
-    if (nreq < 0)
+    if (link == NULL || req == NULL || nreq <= 0 ||
+        (rlen > 0 && rdata == NULL) ||
+        link->send == NULL || link->recv == NULL)
     {
-        return -EINVAL; /* transaction does not fit into one frame */
+        return -EINVAL;
     }
+
     uint8_t txn = Avtp_I2C_GetTransactionNum(&req[0]);
 
-    int len = i2c_to_avtp(pdu, sizeof(pdu), link->use_udp, AVTPDU_VERSION_0,
-                          I2C1722_CONTROLLER_STREAM_ID, link->seq++, req, (uint8_t)nreq);
+    // Encode the request using the configured transport format.
+    int len = i2c_to_avtp(
+        pdu, sizeof(pdu), link->use_udp,
+        link->format, link->avtp_version,
+        I2C1722_CONTROLLER_STREAM_ID, link->seq++,
+        link->avtp_timestamp, req, (uint8_t)nreq);
+
     if (len < 0)
     {
         return -EINVAL;
     }
+
     int ret = link->send(link->ctx, pdu, (size_t)len);
     if (ret < 0)
     {
@@ -234,27 +291,51 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     for (;;)
     {
         int rx_len = link->recv(link->ctx, pdu, sizeof(pdu));
-        if (rx_len < 0)
+        if (rx_len <= 0)
         {
-            return rx_len;
+            return rx_len < 0 ? rx_len : -EIO;
+        }
+
+        if ((size_t)rx_len > sizeof(pdu))
+        {
+            return -EMSGSIZE;
         }
 
         uint32_t rsp_seq;
-        int m = avtp_to_i2c(pdu, (size_t)rx_len, link->use_udp, I2C1722_TARGET_STREAM_ID, rsp,
-                            I2C1722_MAX_MSGS, &rsp_seq);
+
+        // Decode the response using the same configured format.
+        int m = avtp_to_i2c(
+            pdu, (size_t)rx_len, link->use_udp,
+            link->format, I2C1722_TARGET_STREAM_ID,
+            rsp, I2C1722_MAX_MSGS, &rsp_seq, &rsp_timestamp);
+
         if (m > 0 && Avtp_I2C_GetTransactionNum(&rsp[0]) == txn)
         {
             return parse_response(rsp, m, rdata, rlen) == 0 ? 0 : -EIO;
         }
-        /* invalid frame or answer to another transaction: keep waiting */
+
+        // Invalid frame or answer to another transaction: keep waiting.
     }
 }
 
 int i2c1722_write(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                   const uint8_t *buf, size_t len)
 {
+    if (link == NULL || (len > 0 && buf == NULL))
+    {
+        return -EINVAL;
+    }
+
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
-    int n = build_write(req, ++link->txn, bus_id, addr, buf, len);
+    uint8_t txn = link->txn + 1;
+
+    int n = build_write(req, txn, bus_id, addr, buf, len);
+    if (n < 0)
+    {
+        return -EINVAL;
+    }
+
+    link->txn = txn;
     return request(link, req, n, NULL, 0);
 }
 
@@ -267,7 +348,22 @@ int i2c1722_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
 int i2c1722_write_read(struct i2c1722_link *link, uint16_t bus_id, uint8_t addr,
                        const uint8_t *wbuf, size_t wlen, uint8_t *rbuf, size_t rlen)
 {
+    if (link == NULL ||
+        (wlen > 0 && wbuf == NULL) ||
+        (rlen > 0 && rbuf == NULL))
+    {
+        return -EINVAL;
+    }
+
     Avtp_I2C_t req[I2C1722_MAX_MSGS];
-    int n = build_write_read(req, ++link->txn, bus_id, addr, wbuf, wlen, rlen);
+    uint8_t txn = link->txn + 1;
+
+    int n = build_write_read(req, txn, bus_id, addr, wbuf, wlen, rlen);
+    if (n < 0)
+    {
+        return -EINVAL;
+    }
+
+    link->txn = txn;
     return request(link, req, n, rbuf, rlen);
 }

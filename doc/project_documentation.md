@@ -16,10 +16,11 @@
 **3. Communication Protocols**
 - 3.1 I²C (Inter-Integrated Circuit)
 - 3.2 IEEE 1722 – Audio Video Transport Protocol (AVTP)
-- 3.3 NTSCF (Network Time-Sensitive Control Format)
-- 3.4 ACF-I²C (AVTP Control Format for I²C)
-- 3.5 UDP (User Datagram Protocol)
-- 3.6 Packet Structure and Examples
+- 3.3 NTSCF (Non-Time-Synchronous Control Format)
+- 3.4 TSCF (Time-Synchronous Control Format)
+- 3.5 ACF-I²C (AVTP Control Format for I²C)
+- 3.6 UDP (User Datagram Protocol)
+- 3.7 Packet Structure and Examples
 
 **4. Software Design and Implementation**
 - 4.1 Development Environment
@@ -135,13 +136,14 @@ The PC controller and STM32 target have different responsibilities.
 The controller is responsible for:
 
 - Creating ACF-I²C messages for read, write and combined write/read operations.
-- Encoding the messages into IEEE 1722 NTSCF frames.
+- Encoding the messages into the selected IEEE 1722 NTSCF or TSCF format.
 - Encapsulating the frames in UDP packets.
 - Sending requests to the STM32 target.
 - Receiving and decoding response packets.
 - Matching responses to their corresponding transactions.
 - Providing device-specific peripheral drivers.
 - Handling communication and peripheral-related errors.
+- Providing the controller-side time reference for synchronizing the target's PTP clock.
 
 **STM32 target**
 
@@ -153,6 +155,8 @@ The target is responsible for:
 - Executing the requested operations on the physical I²C bus.
 - Generating ACF-I²C response messages.
 - Encoding and transmitting the responses to the controller.
+- Providing a UDP-based clock synchronization service.
+- Maintaining the hardware PTP clock of the Ethernet peripheral.
 
 The target does not implement device-specific peripheral functionality. Knowledge about individual devices, such as the BH1750 sensor, FRAM, MPU6050 and displays, remains on the controller side.
 
@@ -163,7 +167,7 @@ The communication process consists of a request from the PC controller and a cor
 **Controller to target**
 
 1. The controller creates one or more ACF-I²C messages representing the desired I²C operations.
-2. The messages are encoded into an IEEE 1722 NTSCF frame.
+2. The messages are encoded into the selected IEEE 1722 NTSCF or TSCF frame.
 3. The frame is encapsulated in a UDP packet.
 4. The packet is transmitted to the STM32 target.
 5. The STM32 receives the UDP datagram.
@@ -173,7 +177,7 @@ The communication process consists of a request from the PC controller and a cor
 **Target to controller**
 
 1. The STM32 creates ACF-I²C response messages.
-2. The response messages are encoded into a new IEEE 1722 NTSCF frame.
+2. The response messages are encoded into a new IEEE 1722 NTSCF or TSCF frame, according to the configured format.
 3. The frame is encapsulated in UDP.
 4. The response is sent back to the original requester.
 5. The PC controller receives and decodes the response packet.
@@ -181,13 +185,19 @@ The communication process consists of a request from the PC controller and a cor
 
 This request-response mechanism allows the PC application to use remote I²C operations through an interface similar to conventional I²C read and write functions.
 
+**Clock synchronization**
+
+In addition to the I²C communication, the controller and target provide a separate UDP-based clock synchronization mechanism. The controller uses its system clock as the reference and synchronizes the target's Ethernet hardware PTP clock.
+
+The synchronization uses a separate UDP port (`5005`) and does not interfere with the IEEE 1722 ACF-I²C communication. The procedure is initiated by the controller using the `sync` command.
+
 ### 2.4 Hardware Components and Connections
 
 The hardware setup consists of the PC, the STM32 NUCLEO-F439ZI development board and the I²C peripherals connected to the target. Board connections and configuration are covered in Chapter 5.
 
 ## 3. Communication Protocols
 
-This chapter describes the protocols used in the project. The implementation combines I²C, IEEE 1722 AVTP, NTSCF, ACF-I²C and UDP to enable remote access to I²C peripheral devices over an Ethernet network.
+This chapter describes the protocols used in the project. The implementation combines I²C, IEEE 1722 AVTP, NTSCF or TSCF, ACF-I²C and UDP to enable remote access to I²C peripheral devices over an Ethernet network.
 
 ### 3.1 I²C (Inter-Integrated Circuit)
 
@@ -225,13 +235,13 @@ In this project, IEEE 1722 is used as the transport format for remote I²C comma
 
 The AVTP frame contains information required to identify and process the transmitted data, including a stream identifier and sequence information.
 
-### 3.3 NTSCF (Network Time-Sensitive Control Format)
+### 3.3 NTSCF (Non-Time-Synchronous Control Format)
 
-The Network Time-Sensitive Control Format (NTSCF) is the IEEE 1722 format used in this project to transport ACF control messages.
+The Non-Time-Synchronous Control Format (NTSCF) is an IEEE 1722 AVTP format for transporting ACF control messages when presentation-time synchronization is not required.
 
-An NTSCF frame contains a header followed by the ACF payload. The header includes information required to identify and manage the transmitted frame.
+An NTSCF frame contains a header followed by the ACF payload. The header carries information used to identify and manage the transmitted frame.
 
-In this implementation, the following information is configured:
+The relevant header information includes:
 
 | Parameter | Description |
 |---|---|
@@ -242,11 +252,34 @@ In this implementation, the following information is configured:
 
 The controller and target use different Stream IDs to distinguish the direction of communication.
 
-The implementation supports NTSCF Version 0 and Version 1. The header length depends on the selected version.
+The implementation supports NTSCF Version 0 and Version 1. The header layout and length depend on the selected version. NTSCF does not contain the TSCF presentation timestamp field.
 
-The packet encoding and decoding functions use the corresponding header format when constructing or processing an NTSCF frame.
+NTSCF is suitable for the current request-response I²C communication when the application does not need to associate a message with a synchronized presentation time.
 
-### 3.4 ACF-I²C (AVTP Control Format for I²C)
+### 3.4 TSCF (Time-Synchronous Control Format)
+
+The Time-Synchronous Control Format (TSCF) is an IEEE 1722 AVTP format for transporting ACF control messages with timestamp information.
+
+Like NTSCF, a TSCF frame contains an AVTP header followed by the ACF payload. TSCF additionally carries an AVTP timestamp, allowing the message to be associated with a time reference.
+
+The implementation supports TSCF Version 0 and Version 1:
+
+| TSCF version | Timestamp field | Description |
+|---|---:|---|
+| Version 0 | 32 bits | Uses a 32-bit AVTP timestamp field. |
+| Version 1 | 64 bits | Uses a 64-bit AVTP timestamp field. |
+
+The timestamp is transported as packet metadata. Including a timestamp in a TSCF packet does not, by itself, synchronize the clocks of the controller and target. If timestamps must represent a common time domain, both devices need a suitable clock synchronization mechanism, for example IEEE 802.1AS (gPTP), and the application must generate timestamps from that synchronized clock.
+
+**Clock synchronization implemented in this project**
+
+The project implements a separate application-level synchronization mechanism between the PC controller and the STM32 target. It synchronizes the target's Ethernet hardware PTP clock to the controller's system clock.
+
+This mechanism is independent of the TSCF timestamp field. It provides a common numerical time reference for the two applications, but it is not a complete IEEE 802.1AS/gPTP implementation.
+
+TSCF is therefore useful when an application needs timestamped control messages. In the current project, timestamp encoding and decoding are supported; precise time synchronization according to IEEE 802.1AS remains a separate future improvement.
+
+### 3.5 ACF-I²C (AVTP Control Format for I²C)
 
 The AVTP Control Format (ACF) provides a mechanism for transporting control messages within AVTP frames. ACF supports different control message types, including messages for I²C communication.
 
@@ -256,9 +289,9 @@ The command code determines which I²C operation should be executed. Depending o
 
 The target processes the received ACF-I²C messages and generates corresponding responses. ACF-I²C responses can carry acknowledgements, received data or error information; the target's current error-response behavior is described in Section 4.7.
 
-The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.6, and the project-specific command and response codes are listed in Section 4.2.
+The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
 
-### 3.5 UDP (User Datagram Protocol)
+### 3.6 UDP (User Datagram Protocol)
 
 UDP is a connectionless transport protocol that operates on top of IP. It allows applications to exchange data packets, known as datagrams, over an IP network.
 
@@ -276,21 +309,21 @@ The implementation uses the following communication setup:
 
 The UDP payload contains the AVTP packet. UDP therefore provides the network transport, while AVTP and ACF-I²C define the structure and meaning of the transmitted messages.
 
-### 3.6 Packet Structure and Examples
+A separate UDP service is used for clock synchronization. It listens on port `5005` and exchanges clock synchronization messages between the PC and the STM32. These messages are independent of the AVTP packets and use a separate message format.
+
+### 3.7 Packet Structure and Examples
 
 #### Packet Structure
 
-In this project, ACF-I²C messages are transported inside an IEEE 1722 NTSCF frame.
+In this project, ACF-I²C messages are transported inside an IEEE 1722 AVTP frame. Depending on the compile-time configuration, the frame uses either NTSCF or TSCF.
 
-Since UDP encapsulation is used, a UDP encapsulation header is placed before the NTSCF frame.
-
-The implemented packet structure is therefore:
+Since UDP encapsulation is used, a UDP encapsulation header is placed before the AVTP frame. The packet structure is therefore:
 
 ```text
 +----------------------------------+
 | UDP Encapsulation Header         |
 +----------------------------------+
-| NTSCF Header                     |
+| AVTP Header (NTSCF or TSCF)     |
 +----------------------------------+
 | ACF-I²C Message 1                |
 +----------------------------------+
@@ -304,7 +337,7 @@ The implemented packet structure is therefore:
 
 The UDP encapsulation header is only included when UDP encapsulation is enabled.
 
-The NTSCF payload consists of one or more ACF-I²C messages. Each message represents an individual I²C operation or response.
+The AVTP payload consists of one or more ACF-I²C messages. Each message represents an individual I²C operation or response.
 
 The implementation supports up to 64 ACF-I²C messages in one frame. According to the message-size definition used by the implementation, each message occupies 16 bytes.
 
@@ -332,7 +365,7 @@ To write data to an I²C peripheral, the controller creates a sequence of ACF-I�
 | ... | ... | Additional data bytes, if required. |
 | N | CR4 | Ends the I²C transaction with a STOP condition. |
 
-These messages are packed into a single NTSCF frame and transmitted to the target using UDP.
+These messages are packed into a single AVTP frame (NTSCF or TSCF, depending on the configuration) and transmitted to the target using UDP.
 
 The target extracts the ACF-I²C messages, processes the commands and performs the corresponding operations on its local I²C bus.
 
@@ -342,10 +375,10 @@ The packet encoding and decoding are implemented in `i2c1722.c`.
 
 The main functions are:
 
-- `i2c_to_avtp()`: Packs ACF-I²C messages into an NTSCF frame.
+- `i2c_to_avtp()`: Packs ACF-I²C messages into the configured NTSCF or TSCF frame.
 - `avtp_to_i2c()`: Validates a received frame and extracts its ACF-I²C messages.
 
-The encoding function sets the Stream ID, sequence number and NTSCF data length.
+The encoding function sets the Stream ID and sequence number. For TSCF, it also writes the supplied AVTP timestamp. NTSCF does not carry a TSCF timestamp.
 
 The decoding function checks the received frame and verifies that its Stream ID matches the expected communication partner. It then extracts the contained ACF-I²C messages.
 
@@ -367,8 +400,31 @@ The main development components are:
 |---|---|
 | Target hardware | STM32 NUCLEO-F439ZI |
 | Operating system on target | Zephyr RTOS |
-| Zephyr version | 4.4.99 |
+| Zephyr version | `v4.4.0-17827-g294c03cd64e` |
 | SDK version | 1.0.1 |
+
+**Local Zephyr modifications for PTP clock support**
+
+The STM32F4 Ethernet driver requires two local modifications to enable PTP clock support on the NUCLEO-F439ZI:
+
+- `drivers/ethernet/Kconfig.stm32_hal`
+- `drivers/ethernet/eth_stm32_hal_ptp.c`
+
+These modifications are maintained as a patch in the project repository:
+
+`zephyr-stm32f4-ptp.patch`
+
+The patch adds STM32F4 support to the PTP clock configuration and corrects the HAL macro references required by the Ethernet driver.
+
+The patch must be applied to the compatible Zephyr source revision before building the target firmware. The procedure is described in Section 6.1.
+
+The following Zephyr configuration options must be enabled:
+
+```ini
+CONFIG_ETH_STM32_HAL=y
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
 
 ### 4.2 Project Structure
 
@@ -408,19 +464,43 @@ The main files are `i2c1722.h` and `i2c1722.c`.
 
 The file `i2c1722.h` provides the public interface of the shared communication implementation.
 
-It includes the required Open1722 header files, which provide the data structures and functions for accessing the IEEE 1722 UDP encapsulation header, NTSCF header and ACF-I²C messages.
+It includes the required Open1722 header files and the generic AVTP codec interfaces. These provide access to the UDP encapsulation header, NTSCF and TSCF headers, and ACF-I²C messages.
 
 The header defines several project-specific configuration parameters:
 
 | Constant / Function | Description |
 |---|---|
-| `I2C1722_UDP_PORT` | UDP port used for communication between controller and target (see Section 3.5). |
+| `I2C1722_UDP_PORT` | UDP port used for communication between controller and target (see Section 3.6). |
 | `I2C1722_CONTROLLER_STREAM_ID` | Stream ID assigned to packets transmitted by the controller. |
 | `I2C1722_TARGET_STREAM_ID` | Stream ID assigned to packets transmitted by the target. |
 | `I2C1722_MAX_MSGS` | Maximum number of ACF-I²C messages contained in one frame (`64`). |
-| `I2C1722_PDU_SIZE(num_msgs)` | Calculates the required buffer size for a packet containing the specified number of messages. |
-| `i2c_to_avtp()` | Converts ACF-I²C messages into an IEEE 1722 NTSCF packet. |
-| `avtp_to_i2c()` | Extracts ACF-I²C messages from a received IEEE 1722 NTSCF packet. |
+| `I2C1722_PDU_SIZE(num_msgs)` / `I2C1722_MAX_PDU_SIZE(num_msgs)` | Calculate packet buffer sizes for the supported header layouts. |
+| `i2c_to_avtp()` | Converts ACF-I²C messages into the configured NTSCF or TSCF packet format. |
+| `avtp_to_i2c()` | Validates and decodes an NTSCF or TSCF packet and extracts its ACF-I²C messages and, for TSCF, its timestamp. |
+
+#### AVTP Format and Version Configuration
+
+The transport format and AVTP version are compile-time settings. The selected values must match on the PC controller and the STM32 target; otherwise, the receiver may interpret the packet using the wrong header layout and reject it.
+
+The supported combinations are:
+
+| Format | Version | Timestamp carried |
+|---|---|---|
+| NTSCF | Version 0 | No TSCF timestamp |
+| NTSCF | Version 1 | No TSCF timestamp |
+| TSCF | Version 0 | 32-bit timestamp |
+| TSCF | Version 1 | 64-bit timestamp |
+
+The configuration is expressed using the format and version constants, for example:
+
+```c
+#define I2C1722_AVTP_FORMAT I2C1722_FORMAT_TSCF
+#define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+```
+
+For NTSCF, select `I2C1722_FORMAT_NTSCF` instead. Both endpoints must use the same format and version, and the affected applications must be rebuilt after changing the settings.
+
+A shared configuration header such as `src/common/avtp_config.h` is the intended single point of configuration. Until that header is integrated into both build targets, ensure that the corresponding compile-time settings in the controller and target remain identical.
 
 #### Transport Interface
 
@@ -450,23 +530,23 @@ The functions construct the required ACF-I²C messages, transmit them through th
 
 The file `i2c1722.c` implements the packet encoding and decoding functions declared in `i2c1722.h`.
 
-The function `i2c_to_avtp()` converts an array of ACF-I²C messages into an IEEE 1722 NTSCF packet.
+The function `i2c_to_avtp()` converts an array of ACF-I²C messages into the configured IEEE 1722 NTSCF or TSCF packet.
 
-First, the required packet size is calculated based on the number of messages and the selected NTSCF header version. The function then checks the input parameters and verifies that the output buffer is sufficiently large.
+First, the required packet size is calculated based on the number of messages and the selected AVTP format and version. The function then checks the input parameters and verifies that the output buffer is sufficiently large.
 
 If UDP encapsulation is enabled, a UDP encapsulation header is initialized and the encapsulation sequence number is set.
 
-Afterwards, the NTSCF header is initialized. The function sets the sequence number and Stream ID before copying the ACF-I²C messages into the NTSCF payload.
+Afterwards, the selected NTSCF or TSCF header is initialized. The function sets the sequence number and Stream ID before copying the ACF-I²C messages into the AVTP payload. For TSCF, it also writes the supplied timestamp.
 
-Finally, the NTSCF data length is set according to the total size of the ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
+Finally, the AVTP data length is set according to the total size of the ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
 
 #### Packet Decoding
 
 The function `avtp_to_i2c()` performs the reverse operation. It receives an IEEE 1722 packet and extracts the ACF-I²C messages contained in its payload.
 
-The function first determines the starting position of the NTSCF header depending on whether UDP encapsulation is enabled.
+The function first determines the starting position of the AVTP header depending on whether UDP encapsulation is enabled.
 
-Next, the received NTSCF header is validated and its Stream ID is compared with the expected Stream ID. If the validation is successful, the sequence number is extracted.
+Next, the selected NTSCF or TSCF header is validated and its Stream ID is compared with the expected Stream ID. If validation is successful, the sequence number is extracted. For TSCF, the timestamp is also returned to the caller.
 
 The function then determines the beginning and length of the ACF payload. Each ACF-I²C message is validated individually and copied into the provided output array.
 
@@ -488,7 +568,7 @@ The remote I²C communication layer provides the interface between the PC applic
 It is responsible for:
 
 - Creating ACF-I²C messages for read, write and combined write/read transactions.
-- Encoding I²C messages into IEEE 1722 NTSCF frames.
+- Encoding I²C messages into the configured IEEE 1722 NTSCF or TSCF frames.
 - Encapsulating the frames in UDP packets.
 - Sending requests to the STM32 target.
 - Receiving and decoding response packets.
@@ -516,6 +596,31 @@ The transport implementation provides the `send()` and `recv()` callbacks requir
 The UDP implementation is responsible for opening and closing the socket, transmitting encoded packets and receiving response packets.
 
 This separation allows the shared communication module to operate independently of the underlying transport implementation.
+
+#### Clock Synchronization
+
+The controller also provides a separate command for synchronizing the target's PTP clock.
+
+The synchronization uses the PC system clock (`CLOCK_REALTIME`) as the reference. The controller communicates with the target's clock synchronization service using UDP port `5005`.
+
+The controller performs a round-trip measurement using four timestamps:
+
+| Timestamp | Description |
+|---|---|
+| T1 | Controller transmit time. |
+| T2 | Target receive time. |
+| T3 | Target transmit time. |
+| T4 | Controller receive time. |
+
+The clock offset and network delay are estimated from these timestamps. The controller then sends a corrected timestamp to the target, which uses it to set its hardware PTP clock.
+
+The synchronization can be started using:
+
+```bash
+./controller <target-ip-address> sync
+```
+
+The synchronization service is independent of the normal AVTP I²C communication.
 
 ### 4.5 STM32 Target (`target`)
 
@@ -549,6 +654,46 @@ The target uses `recvfrom()` to receive incoming packets. This function also pro
 
 UDP is used as the transport protocol for the IEEE 1722 packets. The target does not establish a TCP connection or perform a connection handshake.
 
+#### Clock Synchronization Service
+
+In addition to the normal AVTP communication, the target starts a separate thread for clock synchronization.
+
+This thread creates a UDP socket and listens on port `5005`. It processes clock synchronization messages independently of the main AVTP receive loop.
+
+The synchronization protocol uses a fixed-size 32-byte message containing:
+
+| Field | Size | Description |
+|---|---:|---|
+| Magic | 4 bytes | Identifies a clock synchronization message. |
+| Message type | 4 bytes | Identifies a measurement request or time-setting message. |
+| T1 | 8 bytes | Controller transmit timestamp. |
+| T2 | 8 bytes | Target receive timestamp. |
+| T3 | 8 bytes | Target transmit timestamp. |
+
+The fields are encoded in big-endian byte order.
+
+For a measurement request, the target reads its PTP clock twice and returns the received T1 timestamp together with the target timestamps T2 and T3.
+
+When the target receives a time-setting message, it sets the Ethernet hardware PTP clock using the supplied timestamp.
+
+The PTP clock is accessed through the Zephyr PTP clock API. The target converts between the Zephyr `net_ptp_time` representation and nanoseconds.
+
+A successful time-setting operation is indicated by the log message:
+
+```text
+PTP clock synchronized
+```
+
+#### Hardware PTP Clock
+
+The STM32F439ZI Ethernet peripheral provides a hardware PTP clock. The target accesses it through the Zephyr PTP clock device:
+
+`DEVICE_DT_GET(DT_NODELABEL(ptp_clock))`
+
+The clock is read using `ptp_clock_get()` and set using `ptp_clock_set()`.
+
+The synchronization mechanism aligns the target's PTP clock numerically with the controller's system clock. It does not implement the complete IEEE 802.1AS/gPTP protocol.
+
 #### Processing Incoming ACF-I²C Messages
 
 After receiving a UDP packet, the target processes it in several steps.
@@ -560,7 +705,7 @@ The received packet is passed to `avtp_to_i2c()` from the shared codec implement
 The decoder:
 
 - Removes the UDP encapsulation header.
-- Validates the IEEE 1722 NTSCF frame.
+- Validates the configured IEEE 1722 NTSCF or TSCF frame.
 - Checks the expected controller Stream ID.
 - Extracts the ACF-I²C messages.
 - Retrieves the sequence number.
@@ -593,7 +738,7 @@ The response messages are passed to `i2c_to_avtp()`.
 
 The encoder:
 
-- Creates a new IEEE 1722 NTSCF frame.
+- Creates a new IEEE 1722 NTSCF or TSCF frame, according to the configuration.
 - Adds the UDP encapsulation header.
 - Inserts the response ACF-I²C messages.
 - Assigns the target Stream ID.
@@ -663,7 +808,11 @@ Log messages report details such as the received frame sequence number, sender I
 
 The I²C listener validates transfer lengths and checks the return values of Zephyr I²C operations. If a request is invalid or a bus operation fails, the listener stops processing the remaining messages and does not generate an explicit protocol error response for the failed request.
 
-## 5. Hardware Setup and Configuration
+**Clock synchronization errors**
+
+The clock synchronization service reports failures when it cannot read or set the PTP clock or when it cannot send a synchronization response. Invalid clock synchronization messages are ignored.
+
+### 5. Hardware Setup and Configuration
 
 This chapter describes the hardware required for the remote I²C communication system and the configuration of the STM32 target.
 
@@ -682,6 +831,10 @@ The network configuration used for the test setup is:
 | PC IP address | To be documented for the final test setup |
 | STM32 IP address | To be documented for the final test setup |
 | Subnet mask | To be documented for the final test setup |
+
+The clock synchronization service uses a separate UDP port (`5005`). The controller and target must be able to exchange UDP datagrams on this port.
+
+When the controller runs inside WSL2, the network configuration must also allow communication between the WSL2 environment and the STM32 board.
 
 ### 5.3 I²C Bus Configuration
 
@@ -732,7 +885,33 @@ The main development components are:
 | CMake | Configures the project build. |
 | Ninja | Build system used by CMake. |
 
-The exact installation procedure and required versions should be documented for the final development environment.
+The target firmware was developed using Zephyr revision:
+
+`v4.4.0-17827-g294c03cd64e`
+
+The corresponding Zephyr SDK version is `1.0.1`.
+
+**Applying the local Zephyr patch**
+
+PTP clock support on the STM32F4 requires the two local Zephyr Ethernet driver modifications described in Section 4.1. The changes are maintained in the project repository as:
+
+`zephyr-stm32f4-ptp.patch`
+
+After checking out the compatible Zephyr revision, apply the patch from the Zephyr repository root.
+
+First, verify that the patch can be applied:
+
+```bash
+git apply --check /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
+Then apply it:
+
+```bash
+git apply /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
+The patch modifies only the two Ethernet driver files listed in Section 4.1. It does not contain the Zephyr source code itself.
 
 ### 6.2 Building the STM32 Firmware
 
@@ -754,6 +933,14 @@ west build -b nucleo_f439zi src/target -p always
 
 A successful build generates the firmware files required for flashing the STM32 board.
 
+The following Zephyr configuration options must be enabled for the PTP clock:
+
+```ini
+CONFIG_ETH_STM32_HAL=y
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
+
 ### 6.3 Flashing the Target
 
 After building the firmware, the resulting application must be flashed to the STM32 NUCLEO-F439ZI board.
@@ -762,7 +949,7 @@ The board is connected to the PC through its programming/debugging interface.
 
 The exact flashing command and procedure depend on the configured Zephyr runner and should be documented according to the development setup.
 
-After flashing, the target application starts and initializes the UDP socket and I²C interface.
+After flashing, the target application starts and initializes the UDP socket and I²C interface. It also starts the clock synchronization service, which listens on UDP port `5005`.
 
 ### 6.4 Building the PC Controller
 
@@ -794,6 +981,32 @@ The general procedure is:
 
 The final documentation should include an actual command-line example and the corresponding successful output from the controller and target.
 
+**Clock synchronization**
+
+Before performing operations that require a common time reference, the target's PTP clock can be synchronized with the controller's system clock.
+
+Start the target firmware first and make sure that the clock synchronization service is listening on UDP port `5005`.
+
+Then run the controller with the `sync` argument:
+
+```bash
+./controller <target-ip-address> sync
+```
+
+The controller performs a round-trip measurement, estimates the clock offset and network delay, and sends a corrected timestamp to the target. The target then sets its hardware PTP clock.
+
+A successful synchronization is indicated by the following message in the target log:
+
+```text
+PTP clock synchronized
+```
+
+The synchronization command is separate from the normal I²C communication command. It does not perform an I²C transaction.
+
+The synchronization mechanism uses the PC's `CLOCK_REALTIME` as its reference and the STM32 Ethernet hardware PTP clock as the target clock. It is an application-level synchronization mechanism, not a complete IEEE 802.1AS/gPTP implementation.
+
+**Note on WSL2:** The controller can run inside WSL2 and communicate with the target using UDP. However, WSL2 does not expose a hardware PTP clock or hardware packet timestamping for its virtual network interface. Consequently, network scheduling delays, software timestamping and path asymmetry limit the achievable synchronization accuracy.
+
 ## 7. Testing and Results
 
 This chapter describes the testing strategy used to verify the different parts of the remote I²C communication system.
@@ -816,7 +1029,7 @@ The testing strategy covers the main software components of the project.
 | Listener unit tests | Verify command interpretation and I²C operation handling. | No, when using mocked I²C operations. |
 | Hardware integration tests | Verify communication between PC, STM32 and physical I²C peripherals. | Yes |
 
-The codec tests verify that messages are correctly encoded into and decoded from IEEE 1722 NTSCF frames.
+The codec tests verify encoding and decoding for the supported IEEE 1722 NTSCF and TSCF formats and their Version 0 and Version 1 header layouts. The I²C wrapper tests additionally verify that ACF-I²C messages are carried through the selected format.
 
 The listener tests verify that the STM32 target interprets the ACF-I²C commands correctly and invokes the corresponding I²C operations.
 
@@ -830,7 +1043,7 @@ The cases cover:
 
 - The encoded wire format and packet lengths.
 - Round-trip encoding and decoding with and without UDP encapsulation.
-- NTSCF Version 1 header handling.
+- NTSCF and TSCF header handling, including Version 0 and Version 1.
 - Invalid encoder inputs, including null pointers, zero messages and undersized buffers.
 - Invalid decoder inputs, including a mismatched Stream ID, a truncated frame, null pointers and an undersized output array.
 - Rejection of ACF messages that are not ACF-I²C.
@@ -873,7 +1086,7 @@ Hardware integration tests verify the complete communication system using the PC
 
 Unlike the host-side unit tests, these tests require the target firmware, a working network connection and connected hardware.
 
-The following two scenarios are documented for hardware integration testing:
+The following scenarios are documented for hardware integration testing:
 
 **TC11 – UDP communication**
 
@@ -890,6 +1103,18 @@ This test verifies remote write and read functionality using the connected FRAM 
 The controller sends a write request to store data in the FRAM. Afterwards, it sends a read request to retrieve the stored data.
 
 The returned data is compared with the original data to verify that the remote I²C communication works correctly.
+
+**Clock synchronization test**
+
+This test verifies the application-level synchronization between the PC controller and the STM32 Ethernet hardware PTP clock.
+
+The controller sends a measurement request to the target using UDP port `5005`. The target returns its receive and transmit timestamps. The controller calculates the estimated clock offset and network delay and sends a corrected timestamp back to the target.
+
+The target sets its PTP clock using the received timestamp. The target log message `PTP clock synchronized` confirms that the time-setting operation was successful.
+
+The test measurements showed that the synchronization mechanism works, with subsequent measured offsets in the range of tens to hundreds of microseconds under the tested WSL2 network conditions. The achieved accuracy depends on network delay, scheduling jitter and software timestamping.
+
+**Note:** This test demonstrates application-level clock synchronization. It does not verify IEEE 802.1AS/gPTP conformance or guarantee hardware-timestamp-level synchronization accuracy.
 
 Additional hardware tests can be performed using the BH1750 sensor and other connected peripherals.
 
@@ -913,6 +1138,7 @@ A summary of the final results can be presented using the following table:
 | Codec unit tests | To be completed | To be completed |
 | Listener unit tests | To be completed | To be completed |
 | Hardware integration tests | To be completed | To be completed |
+| Clock synchronization test | To be completed | To be completed |
 
 The results should demonstrate whether the individual software components work correctly and whether the complete remote I²C communication system operates as intended.
 
@@ -944,6 +1170,12 @@ The target stops processing after an invalid request or failed I²C operation, b
 
 The current listener uses a shared transaction state. This design is intended for sequential processing and does not provide independent transaction state for multiple simultaneous requests.
 
+**Clock synchronization accuracy**
+
+The current clock synchronization mechanism uses software timestamps for the controller-side measurements and the target's Ethernet hardware PTP clock. Network delay asymmetry, operating-system scheduling and timestamping precision influence the synchronization accuracy.
+
+In particular, WSL2 does not expose a hardware PTP clock or hardware packet timestamping through its virtual network interface. Therefore, the current implementation is suitable for establishing a common application-level time reference, but not for guaranteeing the accuracy of a hardware-timestamped gPTP implementation.
+
 These limitations define areas where the implementation can be extended.
 
 ### 8.2 Possible Improvements
@@ -957,6 +1189,8 @@ Several improvements could increase the reliability, flexibility and maintainabi
 - **Configurable buffer sizes:** Make transfer limits configurable or provide a clearly defined maximum supported transfer size.
 - **Improved concurrency handling:** Use separate transaction state for independent requests if multiple simultaneous controllers or requests are required.
 - **Additional peripheral drivers:** Extend the PC controller with drivers for further I²C devices.
+- **IEEE 802.1AS/gPTP synchronization:** Replace or extend the application-level clock synchronization mechanism with a standardized IEEE 802.1AS/gPTP implementation to achieve more precise and robust time synchronization.
+- **Hardware timestamping:** Use hardware packet timestamps on both endpoints where supported to reduce the influence of software scheduling and network-stack delays.
 
 These improvements could make the system more robust and easier to extend.
 
@@ -970,7 +1204,9 @@ The software is divided into a shared communication module, a PC controller appl
 
 The shared communication module provides the functions for constructing, encoding and decoding ACF-I²C messages. The PC controller uses these functions to access remote I²C peripherals through a consistent interface. The STM32 target provides the generic execution of the requested I²C operations.
 
-The testing approach covers packet encoding and decoding, listener command processing and hardware integration. This makes it possible to verify the individual software components as well as the complete communication path.
+In addition, an application-level clock synchronization mechanism was implemented to synchronize the STM32 Ethernet hardware PTP clock with the PC controller's system clock. This provides a common time reference for the two devices, although it does not implement the full IEEE 802.1AS/gPTP protocol.
+
+The testing approach covers packet encoding and decoding, listener command processing, hardware integration and clock synchronization. This makes it possible to verify the individual software components as well as the complete communication path.
 
 Overall, the project demonstrates how I²C operations can be transported over an IP network using IEEE 1722 ACF-I²C and UDP. The resulting architecture provides a basis for accessing different I²C peripherals remotely and can be extended with additional functionality and reliability improvements.
 

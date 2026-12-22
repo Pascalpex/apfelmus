@@ -55,6 +55,7 @@
 /* ctx holds the socket fd */
 #define CTX_FD(ctx) ((int)(intptr_t)(ctx))
 
+
 static int udp_send(void *ctx, const uint8_t *pdu, size_t len)
 {
     return send(CTX_FD(ctx), pdu, len, 0) < 0 ? -errno : 0;
@@ -104,6 +105,9 @@ int udp_link_open(struct i2c1722_link *link, const char *host)
     link->recv = udp_recv;
     link->ctx = (void *)(intptr_t)fd;
     link->use_udp = 1;
+    link->format = I2C1722_FORMAT_TSCF;  // Use TSCF framing.
+    link->avtp_version = AVTPDU_VERSION_1; // Use TSCF version 1.
+    link->avtp_timestamp = 0;              // Temporary timestamp for testing.
     return 0;
 }
 
