@@ -27,6 +27,8 @@ All commands below are run from the repository root.
 | MPU-6050 accelerometer/gyroscope | `0x68` (AD0 pin to GND) |
 | SSD1306 OLED 128x64 | `0x3C` (some modules: `0x3D`) |
 | 16x2 LCD (HD44780 + PCF8574) | `0x27` |
+| BMP180 pressure/temperature sensor | `0x77` (fixed) |
+| BMP280 / BME280 pressure/temperature(/humidity) sensor, e.g. GY-BME280 | `0x76` (SDO to GND), `0x77` with SDO high |
 
 ## 1. Board
 ```bash
@@ -53,6 +55,8 @@ make
 | `fram_read [len]` | Reads `len` bytes (1..256, default 5) from FRAM address `0x0010`, prints hex and text |
 | `bh1750` | One-time measurement every 5 s, prints raw value and lux, until Ctrl-C |
 | `mpu6050` | Every 5 s acceleration [g], rotation rate [°/s] and temperature [°C], until Ctrl-C |
+| `bmp180` | Every 5 s temperature [°C] and pressure [hPa], until Ctrl-C |
+| `bmp280` | Every 5 s temperature [°C] and pressure [hPa], plus humidity [%RH] on a BME280, until Ctrl-C |
 | `oled` | Shows each typed line centered on the OLED (upper case letters, digits and `! . - :`, max. 21 characters), `q!` to quit |
 | `display` | Shows each typed line on the LCD (16 characters visible), `q!` to quit |
 
