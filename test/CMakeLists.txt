@@ -100,6 +100,10 @@ add_library(i2c1722 STATIC ../src/common/i2c1722.c)
 target_include_directories(i2c1722 SYSTEM PUBLIC ../Open1722/include)
 target_include_directories(i2c1722 PUBLIC ../src/common)
 
+add_library(gbb1722 STATIC ../src/common/gbb1722.c)
+target_include_directories(gbb1722 SYSTEM PUBLIC ../Open1722/include)
+target_include_directories(gbb1722 PUBLIC ../src/common)
+
 # Listener from src/target, built against the fake Zephyr headers in fakes/
 add_library(i2c_listener STATIC ../src/target/src/i2c_listener.c)
 target_include_directories(i2c_listener SYSTEM PUBLIC ../Open1722/include)
