@@ -38,6 +38,7 @@ int avtp_ntscf_encode(
             ? AVTP_NTSCF_HEADER_LEN_V1
             : AVTP_NTSCF_HEADER_LEN_V0;
 
+    //max length of the ACF payload is determined by the number of bits in the NTSCF data length field
     size_t max_acf_len =
         (1U << Avtp_NtscfFieldDescV0[
             AVTP_NTSCF_FIELD_NTSCF_DATA_LENGTH].bits) - 1;

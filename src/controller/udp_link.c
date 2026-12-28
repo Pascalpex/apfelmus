@@ -31,7 +31,7 @@
 /*
  * udp_link.c - IEEE 1722 over UDP transport for the remote I2C API (i2c1722_link)
  */
-#define _POSIX_C_SOURCE 200112L
+#define _POSIX_C_SOURCE 200809L
 
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -68,6 +69,25 @@ static int udp_recv(void *ctx, uint8_t *pdu, size_t max_len)
         return (errno == EAGAIN || errno == EWOULDBLOCK) ? -ETIMEDOUT : -errno;
     }
     return (int)n;
+}
+
+static int udp_link_get_timestamp(void *ctx, uint64_t *timestamp)
+{
+    struct timespec now;
+    (void)ctx;
+
+    if (timestamp == NULL) {
+        return -EINVAL;
+    }
+
+    if (clock_gettime(CLOCK_REALTIME, &now) < 0) {
+        return -errno;
+    }
+
+    *timestamp = (uint64_t)now.tv_sec * 1000000000ULL +
+                 (uint64_t)now.tv_nsec;
+
+    return 0;
 }
 
 int udp_link_open(struct i2c1722_link *link, const char *host)
@@ -103,11 +123,51 @@ int udp_link_open(struct i2c1722_link *link, const char *host)
     memset(link, 0, sizeof(*link));
     link->send = udp_send;
     link->recv = udp_recv;
+    link->get_timestamp = udp_link_get_timestamp;
     link->ctx = (void *)(intptr_t)fd;
     link->use_udp = 1;
-    link->format = I2C1722_FORMAT_TSCF;  // Use TSCF framing.
-    link->avtp_version = AVTPDU_VERSION_1; // Use TSCF version 1.
-    link->avtp_timestamp = 0;              // Temporary timestamp for testing.
+    link->format = I2C1722_AVTP_FORMAT;  
+    link->avtp_version = I2C1722_AVTP_VERSION; // Use the selected AVTP version.
+int udp_link_open(struct i2c1722_link *link, const char *host)
+{
+    // Target address: IP or hostname
+    char port[6];
+    snprintf(port, sizeof(port), "%d", I2C1722_UDP_PORT);
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
+    struct addrinfo *target;
+    if (getaddrinfo(host, port, &hints, &target) != 0) {
+        fprintf(stderr, "Cannot resolve %s\n", host);
+        return -1;
+    }
+
+    // UDP socket connected to the target
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        perror("socket");
+        freeaddrinfo(target);
+        return -1;
+    }
+    if (connect(fd, target->ai_addr, target->ai_addrlen) < 0) {
+        perror("connect");
+        close(fd);
+        freeaddrinfo(target);
+        return -1;
+    }
+    freeaddrinfo(target);
+
+    struct timeval timeout = {.tv_usec = UDP_LINK_TIMEOUT_US};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    memset(link, 0, sizeof(*link));
+    link->send = udp_send;
+    link->recv = udp_recv;
+    link->get_timestamp = udp_link_get_timestamp;
+    link->ctx = (void *)(intptr_t)fd;
+    link->use_udp = 1;
+    link->format = I2C1722_AVTP_FORMAT;  // Use TSCF framing.
+    link->avtp_version = I2C1722_AVTP_VERSION; // Use the selected AVTP version.
+    return 0;
+}
     return 0;
 }
 

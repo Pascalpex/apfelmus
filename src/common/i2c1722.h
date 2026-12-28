@@ -144,6 +144,10 @@ struct i2c1722_link {
 
     i2c1722_format_t format; // Selects NTSCF or TSCF.
     uint8_t avtp_version;    // AVTP version 0 or 1.
+
+    /* Returns the current platform clock in nanoseconds. */
+    int (*get_timestamp)(void *ctx, uint64_t *timestamp);
+
     uint64_t avtp_timestamp; // Timestamp used when encoding TSCF frames.
 };
 

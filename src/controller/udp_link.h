@@ -34,6 +34,7 @@
 #pragma once
 
 #include "i2c1722.h"
+#include "avtp_config.h"
 
 /**
  * Opens a UDP socket to the target and sets up link to use it.

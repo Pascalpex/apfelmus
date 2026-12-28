@@ -123,11 +123,11 @@ int avtp_to_i2c(
             return -1;
         }
 
-    //     if (avtp_timestamp != NULL) {
-    //         printf("TSCF RX seq=%u timestamp=%llu ns\n",
-    //            *seq_num,
-    //            (unsigned long long)*avtp_timestamp);
-    // }
+        if (avtp_timestamp != NULL) {
+            printf("TSCF RX seq=%u timestamp=%llu ns\n",
+               *seq_num,
+               (unsigned long long)*avtp_timestamp);
+    }
 
         break;
 
@@ -271,6 +271,17 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     uint8_t txn = Avtp_I2C_GetTransactionNum(&req[0]);
 
     // Encode the request using the configured transport format.
+    if (link->format == I2C1722_FORMAT_TSCF) {
+        if (link->get_timestamp == NULL) {
+            return -ENOTSUP;
+        }
+
+        int ret = link->get_timestamp(link->ctx, &link->avtp_timestamp);
+        if (ret < 0) {
+            return ret;
+        }
+    }
+
     int len = i2c_to_avtp(
         pdu, sizeof(pdu), link->use_udp,
         link->format, link->avtp_version,
@@ -281,6 +292,7 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     {
         return -EINVAL;
     }
+    printf("Controller: sending %d bytes\n", len);
 
     int ret = link->send(link->ctx, pdu, (size_t)len);
     if (ret < 0)
@@ -295,6 +307,19 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
         {
             return rx_len < 0 ? rx_len : -EIO;
         }
+
+        uint64_t t4 = 0;
+
+        if (link->get_timestamp(link->ctx, &t4) < 0) {
+            return -EIO;
+        }
+
+        printf("T1 (request sent): %llu ns\n",
+            (unsigned long long)link->avtp_timestamp);
+        printf("T4 (response received): %llu ns\n",
+            (unsigned long long)t4);
+        printf("Controller round-trip time: %.3f ms\n",
+            (double)(t4 - link->avtp_timestamp) / 1000000.0);
 
         if ((size_t)rx_len > sizeof(pdu))
         {
