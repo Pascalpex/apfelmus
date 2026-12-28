@@ -52,7 +52,6 @@
 #include "mpu6050.h"
 #include "oled.h"
 #include "display.h"
-#include "clock_sync.h"
 
 #define FRAM_TEST_ADDR  0x0010
 #define SENSOR_PERIOD_S 5
@@ -177,18 +176,13 @@ int main(int argc, char *argv[])
     {
         fprintf(stderr,
                 "Usage: %s <target-ip-or-hostname> "
-                "<sync | drift | oled | display | bh1750 | mpu6050 | "
+                "<drift | oled | display | bh1750 | mpu6050 | "
                 "fram_write [text] | fram_read [len]>\n",
                 argv[0]);
         return 1;
     }
 
     const char *cmd = argv[2];
-
-    if (strcmp(cmd, "sync") == 0)
-    {
-        return clock_sync_run(argv[1]) == 0 ? 0 : 1;
-    }
 
     const char *arg = argc > 3 ? argv[3] : NULL;
 

@@ -73,7 +73,7 @@ CONFIG_PTP_CLOCK_STM32_HAL=y
 
 The local Zephyr patch described above is required for PTP clock support on the STM32F4.
 
-After flashing and starting the target firmware, the board starts a clock synchronization service listening on UDP port `5005`.
+After flashing and starting the target firmware, the board listens for ACF-I²C traffic on the configured UDP port.
 
 ## 2. Laptop
 ```bash
@@ -116,27 +116,6 @@ request without START (0xC), request that does not fit the current phase (0xD), 
 specific codes `I2C1722_EXC_UNSUPPORTED` (0x4: CR2, CR8, reserved codes) and
 `I2C1722_EXC_NO_BUFFER` (0x5: more than 256 write or 64 read bytes per transaction).
 The controller currently reports every TR1 as `FAILED` and does not evaluate the exception code.
-
-**Clock synchronization**
-
-The controller can synchronize the target's PTP clock using the UDP-based synchronization service.
-
-After starting the target firmware, run the controller with the `sync` argument:
-
-```bash
-./controller <target-ip-address> sync
-```
-
-The controller measures the round-trip delay, estimates the clock offset and sends the corrected time to the target.
-
-The target sets its hardware PTP clock using the received timestamp. A successful synchronization is indicated by the target log message:
-
-```text
-PTP clock synchronized
-```
-
-**Note:** This is application-level clock synchronization between the controller's system clock (`CLOCK_REALTIME`) and the target's Ethernet PTP clock. It is not a complete IEEE 802.1AS/gPTP implementation. Synchronization accuracy depends on network delay, scheduling jitter and timestamping precision. In particular, WSL2 does not provide hardware PTP timestamping for its virtual network interface.
-
 
 ## 3. Tests
 Host unit tests, structured like the Open1722 unit tests:
