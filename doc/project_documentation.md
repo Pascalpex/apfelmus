@@ -198,7 +198,7 @@ I²C (Inter-Integrated Circuit) is a synchronous serial communication protocol c
 I²C uses two signal lines:
 
 - **SDA (Serial Data):** Transfers data between devices.
-- **SCL (Serial Clock):** Provides the clock signal for synchronization.
+- **SCL (Serial Clock):** Provides the timing signal for I²C data transfers.
 
 Communication takes place between a controller and one or more target devices. Each target device is identified by an individual address, which is usually 7 bits long.
 
@@ -229,7 +229,7 @@ The AVTP frame contains information required to identify and process the transmi
 
 ### 3.3 NTSCF (Non-Time-Synchronous Control Format)
 
-The Non-Time-Synchronous Control Format (NTSCF) is an IEEE 1722 AVTP format for transporting ACF control messages when presentation-time synchronization is not required.
+The Non-Time-Synchronous Control Format (NTSCF) is an IEEE 1722 AVTP format for transporting ACF control messages when presentation-time timestamps are not required.
 
 An NTSCF frame contains a header followed by the ACF payload. The header carries information used to identify and manage the transmitted frame.
 
@@ -256,7 +256,7 @@ The controller and target use different Stream IDs to distinguish the direction 
 
 The implementation supports NTSCF Version 0 and Version 1. The header layout and length depend on the selected version. NTSCF does not contain the TSCF presentation timestamp field.
 
-NTSCF is suitable for the current request-response I²C communication when the application does not need to associate a message with a synchronized presentation time.
+NTSCF is suitable for the current request-response I²C communication when the application does not need to associate a message with a presentation-time timestamp.
 
 ### 3.4 TSCF (Time-Synchronous Control Format)
 
@@ -293,9 +293,23 @@ The following table is based on the version-specific field descriptors in `Tscf.
 - The AVTP timestamp is 32 bits in version 0 and 64 bits in version 1.
 - The PTP Grandmaster Identity field is only present in version 1.
 
-The timestamp is transported as packet metadata. Including a timestamp in a TSCF packet does not, by itself, synchronize the clocks of the controller and target. If timestamps must represent a common time domain, both devices need a suitable clock synchronization mechanism, for example IEEE 802.1AS (gPTP), and the application must generate timestamps from that synchronized clock.
+#### T1–T4 Timing Measurements
 
-The project encodes and decodes TSCF timestamps, but does not synchronize the controller and target clocks. Applications that need a shared time domain must synchronize the clocks separately.
+The application records four timestamps around a request-response transaction. All values are expressed in nanoseconds, but they come from two independent clocks:
+
+| Timestamp | Captured at | Clock source |
+|---|---|---|
+| T1 | Controller, before encoding and sending the request | Controller `CLOCK_REALTIME`; also placed in the outgoing TSCF request |
+| T2 | Target, immediately after the request datagram is received | Target Ethernet PTP clock |
+| T3 | Target, after the I²C request has been processed | Target Ethernet PTP clock; used for the outgoing TSCF response timestamp |
+| T4 | Controller, immediately after the response datagram is received | Controller `CLOCK_REALTIME` |
+
+The timestamps support two elapsed-time measurements within a single clock domain:
+
+- **T4 − T1** is the controller-observed round-trip time. It includes controller-side encoding and scheduling, both network directions, target processing, and receive-side software overhead.
+- **T3 − T2** is the target-side processing interval, from receiving the request datagram through completing its I²C handling. It includes target packet decoding and I²C processing.
+
+Because the controller and target use independent clocks, subtracting timestamps across devices (for example, T2 − T1) does not give a valid one-way network delay or clock offset. If their clock rates are sufficiently similar, subtracting T3 − T2 from T4 − T1 can roughly estimate the combined network and endpoint overhead, but cannot isolate one-way latency. The controller uses `CLOCK_REALTIME`, so system clock adjustments can also affect its elapsed-time measurement.
 
 ### 3.5 ACF-I²C (AVTP Control Format for I²C)
 
@@ -651,7 +665,7 @@ The STM32F439ZI Ethernet peripheral provides a hardware PTP clock. The target ac
 
 `DEVICE_DT_GET(DT_NODELABEL(ptp_clock))`
 
-The clock is read using `ptp_clock_get()` to generate TSCF timestamps. The application does not set or synchronize the clock.
+The clock is read using `ptp_clock_get()` to capture target-side timestamps for the T1–T4 timing measurements and to generate TSCF timestamps.
 
 #### Processing Incoming ACF-I²C Messages
 
@@ -1097,8 +1111,7 @@ Several improvements could increase the reliability, flexibility and maintainabi
 - **Configurable buffer sizes:** Make transfer limits configurable or provide a clearly defined maximum supported transfer size.
 - **Improved concurrency handling:** Use separate transaction state for independent requests if multiple simultaneous controllers or requests are required.
 - **Additional peripheral drivers:** Extend the PC controller with drivers for further I²C devices.
-- **IEEE 802.1AS/gPTP synchronization:** Add a standardized clock synchronization mechanism if applications require a shared time domain.
-- **Hardware timestamping:** Use hardware packet timestamps on both endpoints where supported to reduce the influence of software scheduling and network-stack delays.
+- **More precise timing measurements:** Capture packet arrival and departure times in the network hardware where supported, reducing software scheduling and network-stack timing overhead.
 
 These improvements could make the system more robust and easier to extend.
 
