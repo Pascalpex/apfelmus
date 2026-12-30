@@ -33,14 +33,28 @@ int avtp_ntscf_encode(
         return -1;
     }
 
-    size_t cf_header_len =
-        (ntscf_version == AVTPDU_VERSION_1)
-            ? AVTP_NTSCF_HEADER_LEN_V1
-            : AVTP_NTSCF_HEADER_LEN_V0;
+    size_t cf_header_len;
+    const Avtp_FieldDescriptor_t *field_desc;
 
-    //max length of the ACF payload is determined by the number of bits in the NTSCF data length field
+    /* Select the correct header length and field descriptor. */
+    if (ntscf_version == AVTPDU_VERSION_0)
+    {
+        cf_header_len = AVTP_NTSCF_HEADER_LEN_V0;
+        field_desc = Avtp_NtscfFieldDescV0;
+    }
+    else if (ntscf_version == AVTPDU_VERSION_1)
+    {
+        cf_header_len = AVTP_NTSCF_HEADER_LEN_V1;
+        field_desc = Avtp_NtscfFieldDescV1;
+    }
+    else
+    {
+        return -1;
+    }
+
+    /* Calculate the maximum ACF payload length. */
     size_t max_acf_len =
-        (1U << Avtp_NtscfFieldDescV0[
+        (1U << field_desc[
             AVTP_NTSCF_FIELD_NTSCF_DATA_LENGTH].bits) - 1;
 
     if (pdu == NULL ||

@@ -77,6 +77,10 @@ int avtp_tscf_encode(
     return (int)(offset + header_len + payload_len);
 }
 
+/*
+ * Decodes a TSCF AVTP PDU by validating its header and Stream ID,
+ * and extracting the sequence number, timestamp, and payload.
+ */
 int avtp_tscf_decode(
     const uint8_t *pdu,
     size_t pdu_length,
