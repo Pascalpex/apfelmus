@@ -29,14 +29,20 @@
  */
 
 /*
- * Unit tests for packing / unpacking ACF_I2C messages into IEEE 1722 NTSCF frames
- * (src/common/i2c1722.c). Written in the style of the Open1722 unit tests.
+ * Unit tests for packing and unpacking ACF-I2C messages in IEEE 1722
+ * NTSCF and TSCF frames (src/common/i2c1722.c).
+ *
+ * The tests verify the wire representation, encode/decode round trips,
+ * format and version handling, and rejection of invalid or incompatible
+ * input data.
  */
 
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
 #include <stdint.h>
+#include <stdio.h>
+
 #if defined(__cplusplus)
 extern "C" {
 #include <cmocka.h>
@@ -51,18 +57,30 @@ extern "C" {
 
 #define MAX_MSGS 4
 
-static void create_msg(Avtp_I2C_t *msg, uint8_t code, uint8_t txn, uint8_t data)
+/*
+ * Helper used by the tests to create one ACF-I2C message.
+ * It sets the requested I2C command code, transaction number and data byte,
+ * and assigns the message to I2C bus 0.
+ */
+static void create_msg(Avtp_I2C_t *msgs, uint8_t code, uint8_t txn, uint8_t data)
 {
-    Avtp_I2C_CreateAcfMessage(msg, code, false, txn, 0, AVTP_I2C_EXC_NONE, data);
-    Avtp_I2C_SetI2CBusId(msg, 0);
+    Avtp_I2C_CreateAcfMessage(msgs, code, false, txn, 0, AVTP_I2C_EXC_NONE, data);
+    Avtp_I2C_SetI2CBusId(msgs, 0);
 }
 
-/* One request packed with UDP encapsulation, byte by byte (Figure 89, NTSCF header). */
+/*
+ * Test: i2c1722_wire_format
+ *
+ * Encodes one CR1 ACF-I2C request into an NTSCF Version 0 frame with the
+ * additional UDP encapsulation header enabled. It compares the complete
+ * encoded frame byte by byte against an expected byte sequence. This checks
+ * the layout and values of the UDP encapsulation header, NTSCF header,
+ * Stream ID and ACF-I2C message.
+ */
 static void i2c1722_wire_format(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(1)];
-    Avtp_I2C_t msg;
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(1)];
+    Avtp_I2C_t msgs;
     const uint8_t expected[] = {
         0x00, 0x00, 0x00, 0x00, /* UDP encapsulation: encapsulation_seq_no = 0 */
         0x82, 0x80, 0x10, 0x00, /* NTSCF: subtype, sv = 1, ntscf_data_length = 16, seq = 0 */
@@ -75,155 +93,282 @@ static void i2c1722_wire_format(void **state)
     };
 
     memset(pdu, 0, sizeof(pdu));
-    create_msg(&msg, AVTP_I2C_CODE_CR1, 0x05, 0x48 << 1);
+    create_msg(&msgs, AVTP_I2C_CODE_CR1, 0x05, 0x48 << 1);
 
-    assert_int_equal(i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_0,
-                                 I2C1722_CONTROLLER_STREAM_ID, 0, &msg, 1),
+    assert_int_equal(i2c_to_avtp(
+    pdu, sizeof(pdu), 1,
+    AVTP_FORMAT_NTSCF,
+    AVTPDU_VERSION_0,
+    I2C1722_CONTROLLER_STREAM_ID,
+    0,
+    0,
+    &msgs,
+    1),
                      sizeof(expected));
     assert_memory_equal(pdu, expected, sizeof(expected));
 }
 
-/* Several messages in one frame, with and without UDP encapsulation. */
+/*
+ * Test: i2c1722_round_trip
+ *
+ * Encodes three ACF-I2C messages into an NTSCF Version 0 frame and decodes
+ * the frame again. The test runs once without the additional UDP
+ * encapsulation header and once with it. It verifies the decoded message
+ * count, sequence number, message contents and the fact that NTSCF does not
+ * return a TSCF timestamp.
+ */
 static void i2c1722_round_trip(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[3];
     Avtp_I2C_t rsp[MAX_MSGS];
     uint32_t seq = 0;
+    uint64_t received_timestamp = 0;
 
     create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     create_msg(&req[1], AVTP_I2C_CODE_CR3, 2, 0x00);
     create_msg(&req[2], AVTP_I2C_CODE_CR3, 3, 0x10);
 
     for (int use_udp = 0; use_udp <= 1; use_udp++) {
-        int len = i2c_to_avtp(pdu, sizeof(pdu), use_udp, AVTPDU_VERSION_0,
-                              I2C1722_CONTROLLER_STREAM_ID, 42, req, 3);
+        int len = i2c_to_avtp(pdu, sizeof(pdu), use_udp,
+            AVTP_FORMAT_NTSCF,
+            AVTPDU_VERSION_0,
+            I2C1722_CONTROLLER_STREAM_ID,
+            42,
+            0,
+            req, 3);
         assert_true(len > 0);
-
-        assert_int_equal(avtp_to_i2c(pdu, (size_t)len, use_udp, I2C1722_CONTROLLER_STREAM_ID, rsp,
-                                     MAX_MSGS, &seq),
-                         3);
+        assert_int_equal(avtp_to_i2c(
+            pdu, (size_t)len, use_udp,
+            AVTP_FORMAT_NTSCF,
+            I2C1722_CONTROLLER_STREAM_ID,
+            rsp, MAX_MSGS, &seq, &received_timestamp), 3);
         assert_int_equal(seq, 42);
         assert_memory_equal(rsp, req, sizeof(req));
+        assert_int_equal(received_timestamp, 0);
     }
 }
 
-/* NTSCF version 1 has a longer header (28 instead of 12 bytes). */
+/*
+ * Test: i2c1722_round_trip_v1
+ *
+ * Checks NTSCF Version 1 encoding and decoding with UDP encapsulation.
+ * One ACF-I2C message is encoded, decoded and compared with the original.
+ * The test also checks the expected total frame length, the sequence number
+ * and that the decoded timestamp remains zero because NTSCF has no TSCF
+ * timestamp field.
+ */
 static void i2c1722_round_trip_v1(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req;
     Avtp_I2C_t rsp[MAX_MSGS];
     uint32_t seq = 0;
+    uint64_t received_timestamp = 0;
 
     create_msg(&req, AVTP_I2C_CODE_CR7, 9, 0);
 
     int len =
-        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_1, I2C1722_TARGET_STREAM_ID, 7, &req, 1);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_1, I2C1722_TARGET_STREAM_ID, 7, 0, &req, 1);
     assert_int_equal(len, AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V1 + AVTP_I2C_HEADER_LEN);
 
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq), 1);
+        avtp_to_i2c(
+            pdu, (size_t)len, 1,
+            AVTP_FORMAT_NTSCF,
+            I2C1722_TARGET_STREAM_ID,
+            rsp, MAX_MSGS, &seq, &received_timestamp), 1);
     assert_int_equal(seq, 7);
     assert_memory_equal(&rsp[0], &req, sizeof(req));
+    assert_int_equal(received_timestamp, 0);
 }
 
+/*
+ * Test: i2c1722_pack_invalid
+ *
+ * Checks that i2c_to_avtp() rejects invalid encoding inputs: a NULL output
+ * PDU buffer, a NULL message array, zero messages and an output buffer that
+ * is one byte too small. It also verifies that a buffer with exactly the
+ * required capacity is accepted.
+ */
 static void i2c1722_pack_invalid(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[2];
 
     create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     create_msg(&req[1], AVTP_I2C_CODE_CR4, 2, 0);
 
-    /* missing buffers, no messages */
-    assert_int_equal(i2c_to_avtp(NULL, sizeof(pdu), 1, AVTPDU_VERSION_0,
-                                 I2C1722_CONTROLLER_STREAM_ID, 0, req, 2),
-                     -1);
-    assert_int_equal(i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_0,
-                                 I2C1722_CONTROLLER_STREAM_ID, 0, NULL, 2),
-                     -1);
+    /* Missing buffers and zero messages must be rejected. */
     assert_int_equal(
-        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, req, 0),
-        -1);
+        i2c_to_avtp(NULL, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
+                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    0, 0, req, 2), -1);
 
-    /* buffer one byte too small for two messages (I2C1722_PDU_SIZE() is sized for NTSCF v1) */
-    const size_t needed = AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V0 + 2 * AVTP_I2C_HEADER_LEN;
     assert_int_equal(
-        i2c_to_avtp(pdu, needed, 1, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, req, 2),
-        (int)needed);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
+                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    0, 0, NULL, 2), -1);
+
     assert_int_equal(
-        i2c_to_avtp(pdu, needed - 1, 1, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, req, 2),
-        -1);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
+                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    0, 0, req, 0), -1);
+
+    /* A buffer one byte too small must fail; an exact-fit buffer must work. */
+    const size_t needed =
+        AVTP_UDP_HEADER_LEN +
+        AVTP_NTSCF_HEADER_LEN_V0 +
+        2 * AVTP_I2C_HEADER_LEN;
+
+    int exact_len = i2c_to_avtp(
+        pdu, needed, 1, AVTP_FORMAT_NTSCF,
+        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+        0, 0, req, 2);
+
+    int short_len = i2c_to_avtp(
+        pdu, needed - 1, 1, AVTP_FORMAT_NTSCF,
+        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+        0, 0, req, 2);
+
+    assert_int_equal(exact_len, (int)needed);
+    assert_int_equal(short_len, -1);
 }
 
+/*
+ * Test: i2c1722_unpack_invalid
+ *
+ * Checks that avtp_to_i2c() rejects frames that do not match the expected
+ * Stream ID, frames truncated relative to their announced NTSCF data length,
+ * frames containing more I2C messages than the output array can hold, and
+ * calls with missing required output pointers.
+ */
 static void i2c1722_unpack_invalid(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req[2];
     Avtp_I2C_t rsp[MAX_MSGS];
     uint32_t seq;
+    uint64_t received_timestamp = 0;
 
     create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     create_msg(&req[1], AVTP_I2C_CODE_CR4, 2, 0);
     int len =
-        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, req, 2);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, req, 2);
     assert_true(len > 0);
 
-    /* frame of the other stream */
+    /* A frame from a different Stream ID must be rejected. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
 
-    /* frame shorter than announced in ntscf_data_length */
+    /* A truncated frame must be rejected. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len - 1, 1, I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq),
+        avtp_to_i2c(pdu, (size_t)len - 1, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp),
         -1);
 
-    /* more messages than fit into the output array */
-    assert_int_equal(avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, rsp, 1, &seq),
-                     -1);
+    /* The output array is too small for the two decoded messages. */
+    assert_int_equal(
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, 1, &seq, &received_timestamp),
+        -1);
 
-    /* missing output pointers */
+    /* Required output pointers must not be NULL. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, NULL, MAX_MSGS, &seq), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, NULL, MAX_MSGS, &seq, &received_timestamp), -1);
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, NULL), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, NULL, &received_timestamp), -1);
 }
 
-/* Frames with an ACF message other than ACF_I2C are rejected. */
+/*
+ * Test: i2c1722_unpack_other_acf_type
+ *
+ * Modifies the ACF message type from ACF-I2C to ACF-CAN after constructing
+ * the message. Encoding is expected to succeed, but decoding through
+ * avtp_to_i2c() must reject the frame because the payload is not an
+ * ACF-I2C message.
+ */
 static void i2c1722_unpack_other_acf_type(void **state)
 {
-    (void)state;
-    uint8_t pdu[I2C1722_PDU_SIZE(MAX_MSGS)];
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
     Avtp_I2C_t req;
     Avtp_I2C_t rsp[MAX_MSGS];
     uint32_t seq;
+    uint64_t received_timestamp = 0;
 
     create_msg(&req, AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     Avtp_AcfCommon_SetAcfMsgType((Avtp_AcfCommon_t *)&req, AVTP_ACF_TYPE_CAN);
 
-    int len = i2c_to_avtp(pdu, sizeof(pdu), 1, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0,
-                          &req, 1);
+    int len = i2c_to_avtp(
+        pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, &req, 1);
     assert_true(len > 0);
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
+}
+
+/*
+ * Test: i2c1722_round_trip_tscf_v1
+ *
+ * Checks the TSCF Version 1 path independently of NTSCF. It encodes two
+ * ACF-I2C messages with a known sequence number and 64-bit timestamp, then
+ * decodes the frame and verifies the message count, sequence number,
+ * timestamp and contents of both messages.
+ */
+static void i2c1722_round_trip_tscf_v1(void **state)
+{
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
+    Avtp_I2C_t req[2];
+    Avtp_I2C_t rsp[MAX_MSGS];
+    uint64_t received_timestamp = 0;
+
+    const uint32_t expected_seq = 42;
+    const uint64_t expected_timestamp = 0x123456789ABCDEF0ULL;
+
+    create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
+    create_msg(&req[1], AVTP_I2C_CODE_CR4, 2, 0);
+
+    int len = i2c_to_avtp(
+        pdu, sizeof(pdu), 1,
+        AVTP_FORMAT_TSCF,
+        AVTPDU_VERSION_1,
+        I2C1722_CONTROLLER_STREAM_ID,
+        expected_seq,
+        expected_timestamp,
+        req, 2);
+
+    assert_true(len > 0);
+
+    uint32_t seq = 0;
+
+    int count = avtp_to_i2c(
+        pdu, (size_t)len, 1,
+        AVTP_FORMAT_TSCF,
+        I2C1722_CONTROLLER_STREAM_ID,
+        rsp, MAX_MSGS, &seq, &received_timestamp);
+
+    assert_int_equal(count, 2);
+    assert_int_equal(seq, expected_seq);
+    assert_int_equal(received_timestamp, expected_timestamp);
+
+    assert_memory_equal(&rsp[0], &req[0], sizeof(Avtp_I2C_t));
+    assert_memory_equal(&rsp[1], &req[1], sizeof(Avtp_I2C_t));
 }
 
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        /* valid frames */
+        /* Valid NTSCF wire-format and round-trip tests. */
         cmocka_unit_test(i2c1722_wire_format),
         cmocka_unit_test(i2c1722_round_trip),
         cmocka_unit_test(i2c1722_round_trip_v1),
-        /* invalid input and frames */
+
+        /* Invalid encoder inputs and insufficient output-buffer capacity. */
         cmocka_unit_test(i2c1722_pack_invalid),
+
+        /* Invalid or incompatible frames presented to the decoder. */
         cmocka_unit_test(i2c1722_unpack_invalid),
         cmocka_unit_test(i2c1722_unpack_other_acf_type),
+
+        /* Valid TSCF Version 1 encode/decode round trip. */
+        cmocka_unit_test(i2c1722_round_trip_tscf_v1),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

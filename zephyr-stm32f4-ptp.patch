@@ -1,0 +1,37 @@
+diff --git a/drivers/ethernet/Kconfig.stm32_hal b/drivers/ethernet/Kconfig.stm32_hal
+index 8d0ff0ca8d4..c20eee87d3f 100644
+--- a/drivers/ethernet/Kconfig.stm32_hal
++++ b/drivers/ethernet/Kconfig.stm32_hal
+@@ -149,11 +149,12 @@ menuconfig PTP_CLOCK_STM32_HAL
+ 	select NET_L2_PTP_TIMESTAMPING
+ 	depends on DT_HAS_SNPS_DWMAC_PTP_CLOCK_ENABLED
+ 	depends on ETH_STM32_HAL_API_V2
+-	depends on SOC_SERIES_STM32F7X \
+-		   || SOC_SERIES_STM32H5X \
+-		   || SOC_SERIES_STM32H7X \
+-		   || SOC_SERIES_STM32H7RSX \
+-		   || SOC_SERIES_STM32N6X
++        depends on SOC_SERIES_STM32F4X \
++                   || SOC_SERIES_STM32F7X \
++                   || SOC_SERIES_STM32H5X \
++                   || SOC_SERIES_STM32H7X \
++                   || SOC_SERIES_STM32H7RSX \
++                   || SOC_SERIES_STM32N6X
+ 	help
+ 	  Enable STM32 PTP clock support.
+ 
+diff --git a/drivers/ethernet/eth_stm32_hal_ptp.c b/drivers/ethernet/eth_stm32_hal_ptp.c
+index 30aeb96e6a9..1c472dbe5fb 100644
+--- a/drivers/ethernet/eth_stm32_hal_ptp.c
++++ b/drivers/ethernet/eth_stm32_hal_ptp.c
+@@ -22,8 +22,8 @@ LOG_MODULE_REGISTER(eth_stm32_hal_ptp, CONFIG_ETHERNET_LOG_LEVEL);
+ 
+ /* Naming of the  ETH PTP Config Status changes depending on the stm32 series */
+ #if defined(CONFIG_SOC_SERIES_STM32F4X)
+-#define ETH_STM32_PTP_CONFIGURED HAL_ETH_PTP_CONFIGURATED
+-#define ETH_STM32_PTP_NOT_CONFIGURED HAL_ETH_PTP_NOT_CONFIGURATED
++#define ETH_STM32_PTP_CONFIGURED HAL_ETH_PTP_CONFIGURED
++#define ETH_STM32_PTP_NOT_CONFIGURED HAL_ETH_PTP_NOT_CONFIGURED
+ #else
+ #define ETH_STM32_PTP_CONFIGURED HAL_ETH_PTP_CONFIGURED
+ #define ETH_STM32_PTP_NOT_CONFIGURED HAL_ETH_PTP_NOT_CONFIGURED

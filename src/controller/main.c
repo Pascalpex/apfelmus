@@ -1,3 +1,4 @@
+
 /*
  * Copyright (c) 2026, Pascalpex
  *
@@ -52,8 +53,8 @@
 #include "oled.h"
 #include "display.h"
 
-#define FRAM_TEST_ADDR  0x0010 /* FRAM memory address used by the commands */
-#define SENSOR_PERIOD_S 5      /* sensor polling period in seconds */
+#define FRAM_TEST_ADDR  0x0010
+#define SENSOR_PERIOD_S 5
 
 static void cmd_fram_write(struct i2c1722_link *link, const char *text)
 {
@@ -145,7 +146,7 @@ static void display_loop(struct i2c1722_link *link,
         fflush(stdout);
         if (!fgets(line, sizeof(line), stdin))
         {
-            break; /* EOF */
+            break;
         }
         line[strcspn(line, "\r\n")] = '\0';
         if (strcmp(line, "q!") == 0)
@@ -173,12 +174,16 @@ int main(int argc, char *argv[])
 {
     if (argc < 3)
     {
-        fprintf(stderr, "Usage: %s <target-ip-or-hostname> "
-                        "<oled | display | bh1750 | mpu6050 | fram_write [text] | fram_read [len]>\n",
+        fprintf(stderr,
+                "Usage: %s <target-ip-or-hostname> "
+                "<drift | oled | display | bh1750 | mpu6050 | "
+                "fram_write [text] | fram_read [len]>\n",
                 argv[0]);
         return 1;
     }
+
     const char *cmd = argv[2];
+
     const char *arg = argc > 3 ? argv[3] : NULL;
 
     struct i2c1722_link link;

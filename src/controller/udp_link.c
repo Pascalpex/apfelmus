@@ -31,7 +31,7 @@
 /*
  * udp_link.c - IEEE 1722 over UDP transport for the remote I2C API (i2c1722_link)
  */
-#define _POSIX_C_SOURCE 200112L
+#define _POSIX_C_SOURCE 200809L
 
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -54,6 +55,7 @@
 
 /* ctx holds the socket fd */
 #define CTX_FD(ctx) ((int)(intptr_t)(ctx))
+
 
 static int udp_send(void *ctx, const uint8_t *pdu, size_t len)
 {
@@ -67,6 +69,25 @@ static int udp_recv(void *ctx, uint8_t *pdu, size_t max_len)
         return (errno == EAGAIN || errno == EWOULDBLOCK) ? -ETIMEDOUT : -errno;
     }
     return (int)n;
+}
+
+static int udp_link_get_timestamp(void *ctx, uint64_t *timestamp)
+{
+    struct timespec now;
+    (void)ctx;
+
+    if (timestamp == NULL) {
+        return -EINVAL;
+    }
+
+    if (clock_gettime(CLOCK_REALTIME, &now) < 0) {
+        return -errno;
+    }
+
+    *timestamp = (uint64_t)now.tv_sec * 1000000000ULL +
+                 (uint64_t)now.tv_nsec;
+
+    return 0;
 }
 
 int udp_link_open(struct i2c1722_link *link, const char *host)
@@ -102,8 +123,12 @@ int udp_link_open(struct i2c1722_link *link, const char *host)
     memset(link, 0, sizeof(*link));
     link->send = udp_send;
     link->recv = udp_recv;
+    link->get_timestamp = udp_link_get_timestamp;
     link->ctx = (void *)(intptr_t)fd;
     link->use_udp = 1;
+    link->format = I2C1722_AVTP_FORMAT;  
+    link->avtp_version = I2C1722_AVTP_VERSION; // Use the selected AVTP version.
+
     return 0;
 }
 

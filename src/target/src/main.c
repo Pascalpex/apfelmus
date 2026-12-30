@@ -39,20 +39,27 @@
 #include <zephyr/posix/arpa/inet.h>
 #include <zephyr/posix/sys/socket.h>
 #include <zephyr/posix/unistd.h>
+#include <zephyr/drivers/ptp_clock.h>
+#include <zephyr/net/ptp_time.h>
 #include "i2c_listener.h"
-
+#include "avtp_config.h"
 #include "i2c1722.h"
 
 LOG_MODULE_REGISTER(i2c1722_target, LOG_LEVEL_INF);
 
+static uint64_t tx_timestamp = 0;  // Timestamp for outgoing TSCF frames.
+uint64_t rx_timestamp = 0;  // Received AVTP timestamp.
+
+static const struct device *ptp_clock =
+    DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
 
 /* I2C bus the requests are executed on (ACF_I2C bus ID 0) */
 static const struct device *i2c_bus = DEVICE_DT_GET(DT_ALIAS(i2c1722_bus));
 
 /* static: keeps the buffers off the main stack */
-static uint8_t rx_buf[I2C1722_PDU_SIZE(I2C1722_MAX_MSGS)];
+static uint8_t rx_buf[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)];
 static Avtp_I2C_t msgs[I2C1722_MAX_MSGS];
-static uint8_t tx_buf[I2C1722_PDU_SIZE(I2C1722_MAX_MSGS)];
+static uint8_t tx_buf[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)];
 static Avtp_I2C_t rsp_msgs[I2C1722_MAX_MSGS];
 static uint32_t tx_seq; /* sequence number of the target's own stream */
 
@@ -108,8 +115,50 @@ void print_ip_addresses(void)
     }
 }
 
+static void test_ptp_clock(void)
+{
+    struct net_ptp_time now;
+
+    if (!device_is_ready(ptp_clock)) {
+        LOG_ERR("PTP clock device is not ready");
+        return;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        int ret = ptp_clock_get(ptp_clock, &now);
+
+        if (ret < 0) {
+            LOG_ERR("Failed to read PTP clock: %d", ret);
+            return;
+        }
+
+        LOG_INF("PTP clock: %llu s, %u ns",
+                (unsigned long long)now.second,
+                now.nanosecond);
+
+        k_sleep(K_SECONDS(1));
+    }
+}
+
+static int get_ptp_timestamp(uint64_t *timestamp)
+{
+    struct net_ptp_time now;
+
+    if (ptp_clock_get(ptp_clock, &now) < 0) {
+        return -1;
+    }
+
+    *timestamp = now.second * 1000000000ULL +
+                 now.nanosecond;
+
+    return 0;
+}
+
+
+
 int main(void)
 {
+    test_ptp_clock();
     print_ip_addresses();
 
     int fd = create_listener_socket_udp(I2C1722_UDP_PORT);
@@ -119,21 +168,29 @@ int main(void)
     }
     LOG_INF("Listening for ACF_I2C on UDP port %d", I2C1722_UDP_PORT);
 
+
     for (;;)
     {
         struct sockaddr_in src;
         socklen_t src_len = sizeof(src);
         ssize_t len = recvfrom(fd, rx_buf, sizeof(rx_buf), 0, (struct sockaddr *)&src, &src_len); //if a message is received it is stored in rx_buf and the length of the message is returned in len
+        
         if (len < 0)
         {
             LOG_ERR("recvfrom() failed: %d", errno);
             continue;
         }
 
+        uint64_t t2 = 0;
+
+        if (get_ptp_timestamp(&t2) < 0) {
+            LOG_ERR("Failed to capture request RX timestamp");
+            continue;
+        }
+
         uint32_t seq;
         // extracts the ACF-I2C messages from the received UDP packet
-        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_CONTROLLER_STREAM_ID, msgs,
-                            I2C1722_MAX_MSGS, &seq);
+        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_AVTP_FORMAT, I2C1722_CONTROLLER_STREAM_ID, msgs, I2C1722_MAX_MSGS, &seq, &rx_timestamp);
                             
         if (n < 0) {
             LOG_ERR("Invalid number of I2C messages: %d", n);
@@ -147,18 +204,48 @@ int main(void)
         /* Run the requests on the I2C bus, one response message per request message */
         size_t rsp_count = i2c_listener_execute(i2c_bus, msgs, rsp_msgs, (size_t)n);
 
+        uint64_t t3 = 0;
+
+        if (get_ptp_timestamp(&t3) < 0) {
+            LOG_ERR("Failed to capture I2C completion timestamp");
+            continue;
+        }
+
+        LOG_INF("T2 (request received): %llu ns",
+        (unsigned long long)t2);
+
+        LOG_INF("T3 (I2C processing completed): %llu ns",
+                (unsigned long long)t3);
+
+        LOG_INF("STM32 processing time (T3 - T2): %llu.%03llu ms",
+                (unsigned long long)((t3-t2) / 1000000),
+                (unsigned long long)(( (t3-t2) % 1000000) / 1000));
+
+        /* Update the TSCF timestamp using the local PTP clock. */
+        if (I2C1722_AVTP_FORMAT == AVTP_FORMAT_TSCF) {
+            if (get_ptp_timestamp(&tx_timestamp) < 0) {
+                LOG_ERR("Failed to read PTP clock");
+                continue;
+            }
+        }
+
         // pack the i2C response messages into an ACF-I2C frame and send it back to the requester
         /* Encode and send only if responses exist */
         if (rsp_count > 0) {
-            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, AVTPDU_VERSION_0,
-                                  I2C1722_TARGET_STREAM_ID, tx_seq++, rsp_msgs, (uint8_t)rsp_count);
+
+            uint32_t current_seq = tx_seq++;
+            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, I2C1722_AVTP_FORMAT, I2C1722_AVTP_VERSION, I2C1722_TARGET_STREAM_ID, current_seq, t3, rsp_msgs, (uint8_t)rsp_count);
             if (rsp_len < 0 ||
                 sendto(fd, tx_buf, (size_t)rsp_len, 0, (struct sockaddr *)&src, src_len) < 0)
             {
                 LOG_ERR("Sending response failed: %d", errno);
                 continue;
             }
-            LOG_INF("Response seq=%u sent to %s: %d ACF_I2C message(s)", tx_seq - 1, ip, (int)rsp_count);
+            LOG_INF("TSCF TX seq=%u, request RX timestamp=%llu ns",
+            current_seq, (unsigned long long)rx_timestamp);
+
+            LOG_INF("Response seq=%u sent to %s: %d ACF_I2C message(s), %d bytes sent",
+            current_seq, ip, (int)rsp_count, rsp_len);
         }
     }
     return 0;
