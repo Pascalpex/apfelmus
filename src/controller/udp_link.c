@@ -128,6 +128,7 @@ int udp_link_open(struct i2c1722_link *link, const char *host)
     link->use_udp = 1;
     link->format = I2C1722_AVTP_FORMAT;  
     link->avtp_version = I2C1722_AVTP_VERSION; // Use the selected AVTP version.
+    link->acf_format = (i2c1722_acf_format_t)I2C1722_ACF_FORMAT;
 
     return 0;
 }

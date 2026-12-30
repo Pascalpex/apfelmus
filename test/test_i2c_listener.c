@@ -111,14 +111,19 @@ static const struct device bus = {"fake-i2c"};
 
 /* ---------------- helpers ---------------- */
 
-static Avtp_I2C_t req[MAX_MSGS];
-static Avtp_I2C_t rsp[MAX_MSGS];
+static i2c1722_message_t req[MAX_MSGS];
+static i2c1722_message_t rsp[MAX_MSGS];
 static size_t nreq;
 
 static void add(uint8_t code, uint8_t data)
 {
-    Avtp_I2C_CreateAcfMessage(&req[nreq], code, true, (uint8_t)nreq, 0, AVTP_I2C_EXC_NONE, data);
-    Avtp_I2C_SetI2CBusId(&req[nreq], 0);
+    memset(&req[nreq], 0, sizeof(req[nreq]));
+    req[nreq].bus_id = 0;
+    req[nreq].code = code;
+    req[nreq].trr = true;
+    req[nreq].transaction_num = (uint8_t)nreq;
+    req[nreq].exception_code = AVTP_I2C_EXC_NONE;
+    req[nreq].data = data;
     nreq++;
 }
 
@@ -129,8 +134,8 @@ static size_t run(void)
 
 static void expect_rsp(size_t i, uint8_t code, uint8_t exc)
 {
-    assert_int_equal(Avtp_I2C_GetI2CCode(&rsp[i]), code);
-    assert_int_equal(Avtp_I2C_GetExceptionCode(&rsp[i]), exc);
+    assert_int_equal(rsp[i].code, code);
+    assert_int_equal(rsp[i].exception_code, exc);
 }
 
 /* Fresh fake bus and an idle listener (a write without data bytes does not touch the bus) */
@@ -184,8 +189,8 @@ static void listener_write_read(void **state)
     expect_rsp(2, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
     expect_rsp(3, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
     expect_rsp(4, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
-    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[3]), 0xAB);
-    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[4]), 0xCD);
+    assert_int_equal(rsp[3].data, 0xAB);
+    assert_int_equal(rsp[4].data, 0xCD);
 
     assert_int_equal(fake.calls, 1);
     assert_int_equal(fake.call, FAKE_WRITE_READ);
@@ -203,7 +208,7 @@ static void listener_read(void **state)
 
     assert_int_equal(run(), 3);
     expect_rsp(1, AVTP_I2C_CODE_TR3, AVTP_I2C_EXC_NONE);
-    assert_int_equal(Avtp_I2C_GetI2CData(&rsp[1]), 0x11);
+    assert_int_equal(rsp[1].data, 0x11);
     assert_int_equal(fake.call, FAKE_READ);
     assert_int_equal(fake.addr, 0x23);
     assert_int_equal(fake.num_read, 2);
@@ -214,11 +219,11 @@ static void listener_response_fields(void **state)
 {
     (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
-    Avtp_I2C_SetTransactionNum(&req[0], 0x77);
+    req[0].transaction_num = 0x77;
 
     run();
-    assert_int_equal(Avtp_I2C_GetTransactionNum(&rsp[0]), 0x77);
-    assert_int_equal(Avtp_I2C_GetI2CBusId(&rsp[0]), 0);
+    assert_int_equal(rsp[0].transaction_num, 0x77);
+    assert_int_equal(rsp[0].bus_id, 0);
 }
 
 /* ---------------- bus errors ---------------- */
@@ -294,11 +299,11 @@ static void listener_wrong_bus(void **state)
 {
     (void)state;
     add(AVTP_I2C_CODE_CR1, 0x50 << 1);
-    Avtp_I2C_SetI2CBusId(&req[0], 1);
+    req[0].bus_id = 1;
 
     assert_int_equal(run(), 1);
     expect_rsp(0, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_CONTROLLER_CONFLICT);
-    assert_int_equal(Avtp_I2C_GetI2CBusId(&rsp[0]), 1);
+    assert_int_equal(rsp[0].bus_id, 1);
 }
 
 static void listener_unsupported(void **state)

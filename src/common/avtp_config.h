@@ -36,3 +36,11 @@
 
 // Select AVTP version.
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1 //either choose AVTPDU_VERSION_0 or AVTPDU_VERSION_1
+
+// Select the ACF_I2C message layout independently from the AVTP transport.
+#define I2C1722_ACF_FORMAT I2C1722_ACF_FORMAT_FULL
+
+#if I2C1722_ACF_FORMAT != I2C1722_ACF_FORMAT_FULL && \
+    I2C1722_ACF_FORMAT != I2C1722_ACF_FORMAT_BRIEF
+#error "I2C1722_ACF_FORMAT must select Full or Brief ACF-I2C"
+#endif

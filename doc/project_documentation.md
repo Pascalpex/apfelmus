@@ -321,7 +321,7 @@ The command code determines which I²C operation should be executed. Depending o
 
 The target processes the received ACF-I²C messages and generates corresponding responses. ACF-I²C responses can carry acknowledgements, received data or error information; the target's current error-response behavior is described in Section 4.7.
 
-The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
+The application can use either Full-format ACF-I²C or ACF-I²C_BRIEF, selected independently from NTSCF/TSCF in `src/common/avtp_config.h`. Both peers must be built with the same selection. Full messages are 16 bytes and include a message-timestamp field; Brief messages are 8 bytes and omit that field. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
 
 ### 3.6 UDP (User Datagram Protocol)
 
@@ -369,7 +369,7 @@ The UDP encapsulation header is only included when UDP encapsulation is enabled.
 
 The AVTP payload consists of one or more ACF-I²C messages. Each message represents an individual I²C operation or response.
 
-The implementation supports up to 64 ACF-I²C messages in one frame. According to the message-size definition used by the implementation, each message occupies 16 bytes.
+The implementation supports up to 64 ACF-I²C messages in one frame. Each Full-format message occupies 16 bytes; each Brief-format message occupies 8 bytes.
 
 The ACF-I²C message contains the following information:
 
@@ -405,8 +405,8 @@ The packet encoding and decoding are implemented in `i2c1722.c`.
 
 The main functions are:
 
-- `i2c_to_avtp()`: Packs ACF-I²C messages into the configured NTSCF or TSCF frame.
-- `avtp_to_i2c()`: Validates a received frame and extracts its ACF-I²C messages.
+- `i2c_to_avtp()`: Packs format-neutral I²C messages into the configured NTSCF or TSCF frame and selected Full or Brief ACF-I²C layout.
+- `avtp_to_i2c()`: Validates a received frame and converts its selected ACF-I²C layout into format-neutral messages.
 
 The encoding function sets the Stream ID and sequence number. For TSCF, it also writes the supplied AVTP timestamp. NTSCF does not carry a TSCF timestamp.
 
@@ -505,8 +505,8 @@ The header defines several project-specific configuration parameters:
 | `I2C1722_TARGET_STREAM_ID` | Stream ID assigned to packets transmitted by the target. |
 | `I2C1722_MAX_MSGS` | Maximum number of ACF-I²C messages contained in one frame (`64`). |
 | `I2C1722_PDU_SIZE(num_msgs)` / `I2C1722_MAX_PDU_SIZE(num_msgs)` | Calculate packet buffer sizes for the supported header layouts. |
-| `i2c_to_avtp()` | Converts ACF-I²C messages into the configured NTSCF or TSCF packet format. |
-| `avtp_to_i2c()` | Validates and decodes an NTSCF or TSCF packet and extracts its ACF-I²C messages and, for TSCF, its timestamp. |
+| `i2c_to_avtp()` | Converts format-neutral messages into the selected Full or Brief ACF-I²C layout and configured NTSCF or TSCF packet format. |
+| `avtp_to_i2c()` | Validates and decodes an NTSCF or TSCF packet and converts its selected ACF-I²C layout into format-neutral messages. |
 
 #### AVTP Format and Version Configuration
 
@@ -560,15 +560,15 @@ The functions construct the required ACF-I²C messages, transmit them through th
 
 The file `i2c1722.c` implements the packet encoding and decoding functions declared in `i2c1722.h`.
 
-The function `i2c_to_avtp()` converts an array of ACF-I²C messages into the configured IEEE 1722 NTSCF or TSCF packet.
+The function `i2c_to_avtp()` converts an array of format-neutral I²C messages into the configured IEEE 1722 NTSCF or TSCF packet and selected Full or Brief ACF-I²C layout.
 
-First, the required packet size is calculated based on the number of messages and the selected AVTP format and version. The function then checks the input parameters and verifies that the output buffer is sufficiently large.
+First, each message is encoded using the selected ACF-I²C layout (16 bytes for Full or 8 bytes for Brief). The resulting ACF payload length, AVTP format and version determine the required packet size. The function checks the input parameters and verifies that the output buffer is sufficiently large.
 
 If UDP encapsulation is enabled, a UDP encapsulation header is initialized and the encapsulation sequence number is set.
 
-Afterwards, the selected NTSCF or TSCF header is initialized. The function sets the sequence number and Stream ID before copying the ACF-I²C messages into the AVTP payload. For TSCF, it also writes the supplied timestamp.
+Afterwards, the selected NTSCF or TSCF header is initialized. The function sets the sequence number and Stream ID before copying the encoded ACF payload into the AVTP frame. For TSCF, it also writes the supplied AVTP timestamp.
 
-Finally, the AVTP data length is set according to the total size of the ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
+Finally, the AVTP data length is set according to the total size of the selected ACF-I²C messages. The function returns the resulting packet length, which can then be passed to the transport implementation for transmission.
 
 #### Packet Decoding
 
@@ -578,7 +578,7 @@ The function first determines the starting position of the AVTP header depending
 
 Next, the selected NTSCF or TSCF header is validated and its Stream ID is compared with the expected Stream ID. If validation is successful, the sequence number is extracted. For TSCF, the timestamp is also returned to the caller.
 
-The function then determines the beginning and length of the ACF payload. Each ACF-I²C message is validated individually and copied into the provided output array.
+The function then determines the beginning and length of the ACF payload. Each message is validated using the selected Full or Brief ACF-I²C codec, converted to the format-neutral representation and copied into the provided output array.
 
 If the packet is invalid, the Stream ID does not match or the output array does not provide sufficient space, the function returns `-1`. Otherwise, it returns the number of successfully extracted ACF-I²C messages.
 

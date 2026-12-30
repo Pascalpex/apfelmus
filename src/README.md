@@ -21,6 +21,7 @@ The shared compile-time AVTP settings are in `src/common/avtp_config.h`:
 ```c
 #define I2C1722_AVTP_FORMAT AVTP_FORMAT_TSCF
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+#define I2C1722_ACF_FORMAT I2C1722_ACF_FORMAT_FULL
 ```
 
 Set `I2C1722_AVTP_FORMAT` to one of:
@@ -34,10 +35,22 @@ Set `I2C1722_AVTP_VERSION` to `AVTPDU_VERSION_0` or `AVTPDU_VERSION_1`.
 Both format implementations support versions 0 and 1; the selected version controls
 the format-specific header layout and fields.
 
-The default settings shown above select TSCF version 1. The controller and target
-share this header, so rebuild both after changing either setting. They must use the
-same format and version to decode each other's packets. These settings are
-compile-time selections; the peers do not negotiate a format at runtime.
+Set `I2C1722_ACF_FORMAT` independently to one of:
+
+| Value | ACF message layout | Per-message size |
+|---|---|---:|
+| `I2C1722_ACF_FORMAT_FULL` | Full ACF-I2C, including the message timestamp field | 16 bytes |
+| `I2C1722_ACF_FORMAT_BRIEF` | ACF-I2C_BRIEF, without a message timestamp field | 8 bytes |
+
+This setting selects the inner ACF-I2C message layout; it is separate from the
+outer NTSCF/TSCF transport selection. TSCF's AVTP timestamp is still available
+when using either ACF message layout.
+
+The default settings shown above select TSCF version 1 with Full ACF-I2C.
+The controller and target share this header, so rebuild both after changing a
+setting. They must use the same AVTP transport, version and ACF-I2C layout to
+decode each other's packets. These are compile-time selections; the peers do
+not negotiate formats at runtime.
 
 ## Requirements
 

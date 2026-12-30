@@ -66,13 +66,18 @@ typedef struct {
 static i2c_transaction_t current_transaction;
 
 /* Creates the response: copies transaction number, event and bus ID from the request. */
-static void create_response(const Avtp_I2C_t *request, Avtp_I2C_t *response,
+static void create_response(const i2c1722_message_t *request, i2c1722_message_t *response,
                             uint8_t response_code, uint8_t exception_code, uint8_t response_data)
 {
-    Avtp_I2C_CreateAcfMessage(response, response_code, false,
-                              Avtp_I2C_GetTransactionNum(request), Avtp_I2C_GetEvt(request),
-                              exception_code, response_data);
-    Avtp_I2C_SetI2CBusId(response, Avtp_I2C_GetI2CBusId(request));
+    response->bus_id = request->bus_id;
+    response->message_timestamp = 0;
+    response->code = response_code;
+    response->transaction_num = request->transaction_num;
+    response->event = request->event;
+    response->exception_code = exception_code;
+    response->data = response_data;
+    response->mtv = false;
+    response->trr = false;
 }
 
 /* Ends the transaction, e.g. after an error. Following requests need a new CR1. */
@@ -101,13 +106,13 @@ static uint8_t bus_error_to_exception(int ret)
  * Number of bytes to read for the read starting at requests[index]:
  * the CR6 messages that follow plus the final CR7.
  */
-static bool count_reads(const Avtp_I2C_t *requests, size_t num_requests,
+static bool count_reads(const i2c1722_message_t *requests, size_t num_requests,
                         size_t index, size_t *count)
 {
     *count = 0;
 
     for (size_t i = index; i < num_requests; i++) {
-        uint8_t code = Avtp_I2C_GetI2CCode(&requests[i]);
+        uint8_t code = requests[i].code;
 
         if (code == AVTP_I2C_CODE_CR6 || code == AVTP_I2C_CODE_CR7) {
             (*count)++;
@@ -137,19 +142,19 @@ static bool count_reads(const Avtp_I2C_t *requests, size_t num_requests,
  *
  * @return true if a response was created.
  */
-static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requests,
-                            size_t num_requests, size_t index, Avtp_I2C_t *response)
+static bool execute_request(const struct device *i2c_dev, const i2c1722_message_t *requests,
+                            size_t num_requests, size_t index, i2c1722_message_t *response)
 {
-    const Avtp_I2C_t *request = &requests[index];
+    const i2c1722_message_t *request = &requests[index];
     i2c_transaction_t *t = &current_transaction;
-    uint8_t code = Avtp_I2C_GetI2CCode(request);
-    uint8_t data = Avtp_I2C_GetI2CData(request);
+    uint8_t code = request->code;
+    uint8_t data = request->data;
     uint8_t rsp_code = AVTP_I2C_CODE_TR2;
     uint8_t exc = AVTP_I2C_EXC_NONE;
     uint8_t rsp_data = 0;
     int ret;
 
-    if (Avtp_I2C_GetI2CBusId(request) != LISTENER_BUS_ID) {
+    if (request->bus_id != LISTENER_BUS_ID) {
         create_response(request, response, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_CONTROLLER_CONFLICT,
                         0);
         return true;
@@ -263,8 +268,10 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
     return true;
 }
 
-size_t i2c_listener_execute(const struct device *i2c_dev, const Avtp_I2C_t *requests,
-                            Avtp_I2C_t *responses, size_t num_requests)
+size_t i2c_listener_execute(const struct device *i2c_dev,
+                            const i2c1722_message_t *requests,
+                            i2c1722_message_t *responses,
+                            size_t num_requests)
 {
     size_t rsp_count = 0;
 

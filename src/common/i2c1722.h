@@ -34,12 +34,14 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
 #include "avtp/Udp.h"
 #include "avtp/acf/Ntscf.h"
 #include "avtp/acf/I2C.h"
+#include "avtp/acf/I2CBrief.h"
 
 #include "avtp_i2c_codes.h" /* AVTP_I2C_CODE_* and AVTP_I2C_EXC_* values */
 #include "avtp_ntscf.h"
@@ -59,17 +61,43 @@ extern "C" {
 #define I2C1722_EXC_UNSUPPORTED (AVTP_I2C_EXC_USER_FIRST + 0) /* CR2, CR8 or reserved i2c_code */
 #define I2C1722_EXC_NO_BUFFER   (AVTP_I2C_EXC_USER_FIRST + 1) /* listener buffer limit exceeded */
 
-/* Max. ACF_I2C messages per frame (64 * 16 B = 1 KB, below the Ethernet MTU) */
+/* Max. ACF_I2C messages per frame (64 * 16 B = 1 KB, below the Ethernet MTU). */
 #define I2C1722_MAX_MSGS 64
+#define I2C1722_ACF_FORMAT_FULL  0
+#define I2C1722_ACF_FORMAT_BRIEF 1
 
-// Reserve enough space for the larger TSCF V1 header.
+typedef enum {
+    I2C1722_ACF_FULL = I2C1722_ACF_FORMAT_FULL,
+    I2C1722_ACF_BRIEF = I2C1722_ACF_FORMAT_BRIEF
+} i2c1722_acf_format_t;
+
+/**
+ * Format-neutral representation of one ACF-I2C command or response.
+ * message_timestamp is meaningful for Full-format messages; Brief messages
+ * do not carry that field.
+ */
+typedef struct {
+    uint16_t bus_id;
+    uint64_t message_timestamp;
+    uint8_t code;
+    uint8_t transaction_num;
+    uint8_t event;
+    uint8_t exception_code;
+    uint8_t data;
+    bool mtv;
+    bool trr;
+} i2c1722_message_t;
+
+#define I2C1722_MAX_ACF_DATA_SIZE (I2C1722_MAX_MSGS * AVTP_I2C_HEADER_LEN)
+
+/* Reserve space for the largest supported AVTP and ACF-I2C headers. */
 #define I2C1722_MAX_PDU_SIZE(num_msgs) \
     (AVTP_UDP_HEADER_LEN + AVTP_TSCF_HEADER_LEN_V1 + \
      (num_msgs) * AVTP_I2C_HEADER_LEN)
 
 #define I2C1722_TSCF_PDU_SIZE(num_msgs) \
-(AVTP_UDP_HEADER_LEN + AVTP_TSCF_HEADER_LEN_V1 + \
-(num_msgs) * AVTP_I2C_HEADER_LEN)
+    (AVTP_UDP_HEADER_LEN + AVTP_TSCF_HEADER_LEN_V1 + \
+     (num_msgs) * AVTP_I2C_HEADER_LEN)
 
 typedef enum {
     AVTP_FORMAT_NTSCF,
@@ -77,19 +105,32 @@ typedef enum {
 } i2c1722_format_t;
 
 /**
- * Packs ACF_I2C messages into one IEEE 1722 NTSCF frame.
+ * Packs format-neutral I2C messages into one IEEE 1722 NTSCF or TSCF frame.
  *
  * @param pdu           Output buffer; must not be NULL.
  * @param pdu_size      Size of the output buffer.
  * @param use_udp       Non-zero: prepend the 1722 UDP encapsulation header.
- * @param ntscf_version AVTPDU_VERSION_0 or AVTPDU_VERSION_1.
+ * @param format        NTSCF or TSCF transport format.
+ * @param acf_format    Full ACF-I2C or ACF-I2C_BRIEF.
+ * @param avtp_version  AVTPDU_VERSION_0 or AVTPDU_VERSION_1.
  * @param stream_id     Stream ID of the sending side (talker stream).
  * @param seq_num       Sequence number.
- * @param msgs          ACF_I2C messages to send; must not be NULL.
+ * @param msgs          Format-neutral I2C messages to send; must not be NULL.
  * @param num_msgs      Number of messages in msgs; must be at least 1.
  * @return Number of bytes to send, or -1 on error.
  */
-int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, i2c1722_format_t format, uint8_t avtp_version, uint64_t stream_id, uint32_t seq_num,uint64_t avtp_timestamp, const Avtp_I2C_t *msgs, uint8_t num_msgs);
+int i2c_to_avtp(
+    uint8_t *pdu,
+    size_t pdu_size,
+    int use_udp,
+    i2c1722_format_t format,
+    i2c1722_acf_format_t acf_format,
+    uint8_t avtp_version,
+    uint64_t stream_id,
+    uint32_t seq_num,
+    uint64_t avtp_timestamp,
+    const i2c1722_message_t *msgs,
+    uint8_t num_msgs);
 
 /**
  * Validates a received IEEE 1722 frame and copies its ACF_I2C messages out.
@@ -99,6 +140,8 @@ int i2c_to_avtp(uint8_t *pdu, size_t pdu_size, int use_udp, i2c1722_format_t for
  * @param pdu        Received frame; must not be NULL.
  * @param pdu_length Number of received bytes.
  * @param use_udp    Non-zero: the frame starts with the UDP encapsulation header.
+ * @param format     NTSCF or TSCF transport format.
+ * @param acf_format Expected Full ACF-I2C or ACF-I2C_BRIEF format.
  * @param stream_id  Stream ID to accept (listener stream).
  * @param msgs       Output array; must not be NULL.
  * @param max_msgs   Number of entries available in msgs.
@@ -110,8 +153,9 @@ int avtp_to_i2c(
     size_t pdu_length,
     int use_udp,
     i2c1722_format_t format,
+    i2c1722_acf_format_t acf_format,
     uint64_t stream_id,
-    Avtp_I2C_t *msgs,
+    i2c1722_message_t *msgs,
     uint8_t max_msgs,
     uint32_t *seq_num,
     uint64_t *avtp_timestamp);  // Return the received TSCF timestamp.
@@ -143,6 +187,7 @@ struct i2c1722_link {
     uint8_t txn;     /* transaction number of the last request */
 
     i2c1722_format_t format; // Selects NTSCF or TSCF.
+    i2c1722_acf_format_t acf_format; // Selects Full ACF-I2C or ACF-I2C_BRIEF.
     uint8_t avtp_version;    // AVTP version 0 or 1.
 
     /* Returns the current platform clock in nanoseconds. */
