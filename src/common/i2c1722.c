@@ -59,13 +59,13 @@ int i2c_to_avtp(
     // Select the generic AVTP codec; I2C messages are the shared payload.
     switch (format)
     {
-    case I2C1722_FORMAT_NTSCF:
+    case AVTP_FORMAT_NTSCF:
         return avtp_ntscf_encode(
             pdu, pdu_size, use_udp, avtp_version,
             stream_id, seq_num,
             (const uint8_t *)msgs, acf_len);
 
-    case I2C1722_FORMAT_TSCF:
+    case AVTP_FORMAT_TSCF:
         return avtp_tscf_encode(
             pdu, pdu_size, use_udp, avtp_version,
             stream_id, seq_num, avtp_timestamp,
@@ -106,7 +106,7 @@ int avtp_to_i2c(
     // Decode the selected AVTP transport format.
     switch (format)
     {
-    case I2C1722_FORMAT_NTSCF:
+    case AVTP_FORMAT_NTSCF:
         if (avtp_ntscf_decode(
                 pdu, pdu_length, use_udp, stream_id,
                 &acf, &remaining, seq_num) < 0)
@@ -115,7 +115,7 @@ int avtp_to_i2c(
         }
         break;
 
-    case I2C1722_FORMAT_TSCF:
+    case AVTP_FORMAT_TSCF:
         if (avtp_tscf_decode(
                 pdu, pdu_length, use_udp, stream_id,
                 &acf, &remaining, seq_num, avtp_timestamp) < 0)
@@ -271,7 +271,7 @@ static int request(struct i2c1722_link *link, const Avtp_I2C_t *req, int nreq,
     uint8_t txn = Avtp_I2C_GetTransactionNum(&req[0]);
 
     // Encode the request using the configured transport format.
-    if (link->format == I2C1722_FORMAT_TSCF) {
+    if (link->format == AVTP_FORMAT_TSCF) {
         if (link->get_timestamp == NULL) {
             return -ENOTSUP;
         }

@@ -222,7 +222,7 @@ int main(void)
                 (unsigned long long)(( (t3-t2) % 1000000) / 1000));
 
         /* Update the TSCF timestamp using the local PTP clock. */
-        if (I2C1722_AVTP_FORMAT == I2C1722_FORMAT_TSCF) {
+        if (I2C1722_AVTP_FORMAT == AVTP_FORMAT_TSCF) {
             if (get_ptp_timestamp(&tx_timestamp) < 0) {
                 LOG_ERR("Failed to read PTP clock");
                 continue;

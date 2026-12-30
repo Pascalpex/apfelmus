@@ -72,8 +72,8 @@ extern "C" {
 (num_msgs) * AVTP_I2C_HEADER_LEN)
 
 typedef enum {
-    I2C1722_FORMAT_NTSCF,
-    I2C1722_FORMAT_TSCF
+    AVTP_FORMAT_NTSCF,
+    AVTP_FORMAT_TSCF
 } i2c1722_format_t;
 
 /**

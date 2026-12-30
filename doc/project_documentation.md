@@ -524,11 +524,11 @@ The supported combinations are:
 The configuration is expressed using the format and version constants, for example:
 
 ```c
-#define I2C1722_AVTP_FORMAT I2C1722_FORMAT_TSCF
+#define I2C1722_AVTP_FORMAT AVTP_FORMAT_TSCF
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
 ```
 
-For NTSCF, select `I2C1722_FORMAT_NTSCF` instead. Both endpoints must use the same format and version, and the affected applications must be rebuilt after changing the settings.
+For NTSCF, select `AVTP_FORMAT_NTSCF` instead. Both endpoints must use the same format and version, and the affected applications must be rebuilt after changing the settings.
 
 A shared configuration header such as `src/common/avtp_config.h` is the intended single point of configuration. Until that header is integrated into both build targets, ensure that the corresponding compile-time settings in the controller and target remain identical.
 
