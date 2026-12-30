@@ -1,7 +1,7 @@
 # Quickstart
 
 The laptop (`controller/`) accesses I2C devices on the Nucleo board (`target/`) via ACF_I2C
-messages (IEEE 1722-2025, 9.4.16) in NTSCF frames over UDP (port 17220).
+messages (IEEE 1722-2025, 9.4.16) in the configured NTSCF or TSCF format over UDP (port 17220).
 The target only replays the I2C bus events and sends the responses back, all device
 knowledge lives in the controller.
 
@@ -13,6 +13,31 @@ knowledge lives in the controller.
 | `../test/` | Host unit tests (cmocka/CTest) |
 
 All commands below are run from the repository root.
+
+## AVTP format and version
+
+The shared compile-time AVTP settings are in `src/common/avtp_config.h`:
+
+```c
+#define I2C1722_AVTP_FORMAT AVTP_FORMAT_TSCF
+#define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+```
+
+Set `I2C1722_AVTP_FORMAT` to one of:
+
+| Value | Format | Timestamp in AVTP header |
+|---|---|---|
+| `AVTP_FORMAT_NTSCF` | Non-Time-Synchronous Control Format | No TSCF timestamp |
+| `AVTP_FORMAT_TSCF` | Time-Synchronous Control Format | Yes |
+
+Set `I2C1722_AVTP_VERSION` to `AVTPDU_VERSION_0` or `AVTPDU_VERSION_1`.
+Both format implementations support versions 0 and 1; the selected version controls
+the format-specific header layout and fields.
+
+The default settings shown above select TSCF version 1. The controller and target
+share this header, so rebuild both after changing either setting. They must use the
+same format and version to decode each other's packets. These settings are
+compile-time selections; the peers do not negotiate a format at runtime.
 
 ## Requirements
 
