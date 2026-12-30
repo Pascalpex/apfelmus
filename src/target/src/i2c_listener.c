@@ -1,3 +1,33 @@
+/*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
 #include "i2c_listener.h"
 #include "i2c1722.h"
 
@@ -71,28 +101,26 @@ static uint8_t bus_error_to_exception(int ret)
  * Number of bytes to read for the read starting at requests[index]:
  * the CR6 messages that follow plus the final CR7.
  */
-static size_t count_reads(const Avtp_I2C_t *requests,
-                          size_t num_requests,
-                          size_t index)
+static bool count_reads(const Avtp_I2C_t *requests, size_t num_requests,
+                        size_t index, size_t *count)
 {
-    size_t n = 0;
+    *count = 0;
 
     for (size_t i = index; i < num_requests; i++) {
         uint8_t code = Avtp_I2C_GetI2CCode(&requests[i]);
 
-        if (code == AVTP_I2C_CODE_CR6) {
-            n++;
-        } else if (code == AVTP_I2C_CODE_CR7) {
-            n++;
-            return n;
+        if (code == AVTP_I2C_CODE_CR6 || code == AVTP_I2C_CODE_CR7) {
+            (*count)++;
+
+            if (code == AVTP_I2C_CODE_CR7) {
+                return true;
+            }
         } else {
-            /* Invalid read sequence: CR7 was expected. */
-            return 0;
+            break;
         }
     }
 
-    /* No final CR7 was found. */
-    return 0;
+    return false;
 }
 
 /**
@@ -163,23 +191,30 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
     case AVTP_I2C_CODE_CR6: /* read one byte */
     case AVTP_I2C_CODE_CR7: /* read last byte, NACK + STOP */
-        if (!t->read) {
-            exc = AVTP_I2C_EXC_SEQUENCE_ERROR; /* read byte in the write phase */
+    {
+        size_t n;
+
+        /* The read sequence must contain a final CR7. */
+        if (!count_reads(requests, num_requests, index, &n)) {
+            exc = AVTP_I2C_EXC_SEQUENCE_ERROR;
             break;
         }
-        /* First read of this phase: execute the transaction on the bus */
+
+        /* Make sure the requested read fits into the buffer. */
+        if (n > READ_BUF_SIZE) {
+            exc = I2C1722_EXC_NO_BUFFER;
+            break;
+        }
+
+        /* First read of this phase: execute the transaction on the bus. */
         if (t->read_pos >= t->read_length) {
-            size_t n = count_reads(requests, num_requests, index);
-            if (n > READ_BUF_SIZE) {
-                exc = I2C1722_EXC_NO_BUFFER;
-                break;
-            }
             if (t->write_length > 0) {
-                ret = i2c_write_read(i2c_dev, t->address, t->write_data, t->write_length,
-                                     t->read_data, n);
+                ret = i2c_write_read(i2c_dev, t->address, t->write_data,
+                                     t->write_length, t->read_data, n);
             } else {
                 ret = i2c_read(i2c_dev, t->read_data, (uint32_t)n, t->address);
             }
+
             if (ret < 0) {
                 rsp_code = AVTP_I2C_CODE_TR1;
                 exc = bus_error_to_exception(ret);
@@ -193,10 +228,12 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
         rsp_code = AVTP_I2C_CODE_TR3;
         rsp_data = t->read_data[t->read_pos++];
+
         if (code == AVTP_I2C_CODE_CR7) {
             t->active = false; /* STOP */
         }
         break;
+    }
 
     case AVTP_I2C_CODE_CR4: /* STOP: execute the buffered write */
         if (!t->read && t->write_length > 0) {

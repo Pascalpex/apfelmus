@@ -1,7 +1,7 @@
 # Quickstart
 
 The laptop (`controller/`) accesses I2C devices on the Nucleo board (`target/`) via ACF_I2C
-messages (IEEE 1722-2025, 9.4.16) in NTSCF frames over UDP (port 17220).
+messages (IEEE 1722-2025, 9.4.16) in the configured NTSCF or TSCF format over UDP (port 17220).
 The target only replays the I2C bus events and sends the responses back, all device
 knowledge lives in the controller.
 
@@ -14,7 +14,33 @@ knowledge lives in the controller.
 
 All commands below are run from the repository root.
 
+## AVTP format and version
+
+The shared compile-time AVTP settings are in `src/common/avtp_config.h`:
+
+```c
+#define I2C1722_AVTP_FORMAT AVTP_FORMAT_TSCF
+#define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+```
+
+Set `I2C1722_AVTP_FORMAT` to one of:
+
+| Value | Format | Timestamp in AVTP header |
+|---|---|---|
+| `AVTP_FORMAT_NTSCF` | Non-Time-Synchronous Control Format | No TSCF timestamp |
+| `AVTP_FORMAT_TSCF` | Time-Synchronous Control Format | Yes |
+
+Set `I2C1722_AVTP_VERSION` to `AVTPDU_VERSION_0` or `AVTPDU_VERSION_1`.
+Both format implementations support versions 0 and 1; the selected version controls
+the format-specific header layout and fields.
+
+The default settings shown above select TSCF version 1. The controller and target
+share this header, so rebuild both after changing either setting. They must use the
+same format and version to decode each other's packets. These settings are
+compile-time selections; the peers do not negotiate a format at runtime.
+
 ## Requirements
+
 - Zephyr workspace and SDK (`west`), see the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
 - Open1722 submodule checked out: `git submodule update --init`
 - Board connected via USB (ST-LINK) and Ethernet
@@ -30,6 +56,27 @@ All commands below are run from the repository root.
 | BMP180 pressure/temperature sensor | `0x77` (fixed) |
 | BMP280 / BME280 pressure/temperature(/humidity) sensor, e.g. GY-BME280 | `0x76` (SDO to GND), `0x77` with SDO high |
 
+For the target firmware, the following Zephyr environment is required:
+
+- Zephyr revision: `v4.4.0-17827-g294c03cd64e`
+- Zephyr SDK: `1.0.1`
+
+**Local Zephyr modifications**
+
+PTP clock support on the STM32F4 requires two local modifications to the Zephyr Ethernet driver:
+
+- `drivers/ethernet/Kconfig.stm32_hal`
+- `drivers/ethernet/eth_stm32_hal_ptp.c`
+
+These modifications are maintained in the project repository as `zephyr-stm32f4-ptp.patch`.
+
+After checking out the specified Zephyr revision, apply the patch from the Zephyr repository root:
+
+```bash
+git apply --check /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+git apply /path/to/apfelmus/zephyr-stm32f4-ptp.patch
+```
+
 ## 1. Board
 ```bash
 west build -b nucleo_f439zi -d build/target src/target
@@ -41,6 +88,19 @@ Alternatively copy `build/target/zephyr/zephyr.bin` to the `NODE_F439ZI` USB dri
 Network: DHCP by default, the board is reachable as `apfelmus.local`.
 For a static IP set `CONFIG_NET_DHCPV4=n` and uncomment the two `CONFIG_NET_CONFIG_MY_IPV4_*`
 lines in `target/prj.conf`.
+
+**PTP clock configuration**
+
+The target uses the STM32 Ethernet hardware PTP clock as its time base. The following Zephyr configuration options must be enabled:
+
+```ini
+CONFIG_PTP_CLOCK=y
+CONFIG_PTP_CLOCK_STM32_HAL=y
+```
+
+The local Zephyr patch described above is required for PTP clock support on the STM32F4.
+
+After flashing and starting the target firmware, the board listens for ACF-I²C traffic on the configured UDP port.
 
 ## 2. Laptop
 ```bash
@@ -94,6 +154,3 @@ cmake -S test -B test/build
 cmake --build test/build --target unittests
 ctest --test-dir test/build --output-on-failure
 ```
-
-`target/src/i2c_test_listener.c` contains old on-target tests that were written for the
-previous listener. They are not part of the build.

@@ -1,3 +1,34 @@
+
+/*
+ * Copyright (c) 2026, Pascalpex
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
 /*
  * Controller (laptop): accesses I2C peripherals on the target over IEEE 1722 (ACF_I2C).
  * The target only replays the bus primitives, all device knowledge lives here:
@@ -26,8 +57,8 @@
 #include "bmp180.h"
 #include "bmp280.h"
 
-#define FRAM_TEST_ADDR  0x0010 /* FRAM memory address used by the commands */
-#define SENSOR_PERIOD_S 5      /* sensor polling period in seconds */
+#define FRAM_TEST_ADDR  0x0010
+#define SENSOR_PERIOD_S 5
 
 static void cmd_fram_write(struct i2c1722_link *link, const char *text)
 {
@@ -51,10 +82,10 @@ static void cmd_fram_read(struct i2c1722_link *link, size_t len)
         printf("FRAM read FAILED\n");
         return;
     }
-    printf("FRAM read %zu bytes @0x%04x:", len, FRAM_TEST_ADDR);
+    printf("FRAM read %zu bytes @0x%04x:", len, (unsigned)FRAM_TEST_ADDR);
     for (size_t i = 0; i < len; i++)
     {
-        printf(" %02x", data[i]);
+        printf(" %02x", (unsigned)data[i]);
     }
     printf("  \"");
     for (size_t i = 0; i < len; i++)
@@ -73,7 +104,7 @@ static void cmd_bh1750(struct i2c1722_link *link)
         printf("BH1750 read FAILED\n");
         return;
     }
-    printf("BH1750: raw=%u -> %.1f lx\n", raw, BH1750_RAW_TO_LUX(raw));
+    printf("BH1750: raw=%u -> %.1f lx\n", (unsigned)raw, BH1750_RAW_TO_LUX(raw));
 }
 
 static void cmd_mpu6050(struct i2c1722_link *link)
@@ -165,7 +196,7 @@ static void display_loop(struct i2c1722_link *link,
         fflush(stdout);
         if (!fgets(line, sizeof(line), stdin))
         {
-            break; /* EOF */
+            break;
         }
         line[strcspn(line, "\r\n")] = '\0';
         if (strcmp(line, "q!") == 0)
@@ -198,7 +229,9 @@ int main(int argc, char *argv[])
                 argv[0]);
         return 1;
     }
+
     const char *cmd = argv[2];
+
     const char *arg = argc > 3 ? argv[3] : NULL;
 
     struct i2c1722_link link;
