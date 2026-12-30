@@ -19,6 +19,11 @@ static const uint8_t test_payload[] = {
     0x50, 0x60, 0x70, 0x80
 };
 
+/*
+ * Tests successful TSCF V0 encoding and decoding.
+ * Verifies that the decoded payload, sequence number and timestamp
+ * match the original values.
+ */
 static void test_tscf_roundtrip_v0(void **state)
 {
     (void)state;
@@ -61,6 +66,11 @@ static void test_tscf_roundtrip_v0(void **state)
     assert_memory_equal(decoded_payload, test_payload, sizeof(test_payload));
 }
 
+/*
+ * Tests successful TSCF V1 encoding and decoding.
+ * Verifies that the decoded payload, sequence number and timestamp
+ * match the original values.
+ */
 static void test_tscf_roundtrip_v1(void **state)
 {
     (void)state;
@@ -100,6 +110,10 @@ static void test_tscf_roundtrip_v1(void **state)
     assert_memory_equal(decoded_payload, test_payload, sizeof(test_payload));
 }
 
+/*
+ * Tests successful TSCF V0 encoding and decoding with UDP
+ * encapsulation enabled.
+ */
 static void test_tscf_roundtrip_v0_udp(void **state)
 {
     (void)state;
@@ -133,6 +147,10 @@ static void test_tscf_roundtrip_v0_udp(void **state)
     assert_memory_equal(decoded_payload, test_payload, sizeof(test_payload));
 }
 
+/*
+ * Tests successful TSCF V1 encoding and decoding with UDP
+ * encapsulation enabled.
+ */
 static void test_tscf_roundtrip_v1_udp(void **state)
 {
     (void)state;
@@ -164,6 +182,9 @@ static void test_tscf_roundtrip_v1_udp(void **state)
     assert_memory_equal(decoded_payload, test_payload, sizeof(test_payload));
 }
 
+/*
+ * Tests that decoding rejects a packet with an unexpected Stream ID.
+ */
 static void test_tscf_wrong_stream_id(void **state)
 {
     (void)state;
@@ -191,6 +212,10 @@ static void test_tscf_wrong_stream_id(void **state)
     assert_int_equal(ret, -1);
 }
 
+/*
+ * Tests that decoding rejects a packet whose supplied length is
+ * shorter than the encoded packet length.
+ */
 static void test_tscf_truncated_packet(void **state)
 {
     (void)state;
@@ -218,6 +243,10 @@ static void test_tscf_truncated_packet(void **state)
     assert_int_equal(ret, -1);
 }
 
+/*
+ * Tests encoder input validation, including NULL pointers and
+ * an unsupported AVTP version.
+ */
 static void test_tscf_invalid_arguments(void **state)
 {
     (void)state;
@@ -249,6 +278,10 @@ static void test_tscf_invalid_arguments(void **state)
         -1);
 }
 
+/*
+ * Tests that the V0 encoder rejects a sequence number exceeding
+ * the 8-bit limit.
+ */
 static void test_tscf_v0_sequence_overflow(void **state)
 {
     (void)state;
@@ -264,6 +297,10 @@ static void test_tscf_v0_sequence_overflow(void **state)
         -1);
 }
 
+/*
+ * Tests that the V0 encoder rejects a timestamp exceeding
+ * the 32-bit limit.
+ */
 static void test_tscf_v0_timestamp_overflow(void **state)
 {
     (void)state;
@@ -279,6 +316,9 @@ static void test_tscf_v0_timestamp_overflow(void **state)
         -1);
 }
 
+/*
+ * Tests that the decoder rejects NULL pointers for required arguments.
+ */
 static void test_tscf_decode_null_arguments(void **state)
 {
     (void)state;
@@ -319,6 +359,9 @@ static void test_tscf_decode_null_arguments(void **state)
         -1);
 }
 
+/*
+ * Tests that the decoder rejects an incomplete TSCF V0 header.
+ */
 static void test_tscf_decode_short_v0_header(void **state)
 {
     (void)state;
@@ -336,6 +379,9 @@ static void test_tscf_decode_short_v0_header(void **state)
         -1);
 }
 
+/*
+ * Tests that the decoder rejects an incomplete TSCF V1 header.
+ */
 static void test_tscf_decode_short_v1_header(void **state)
 {
     (void)state;
@@ -353,6 +399,9 @@ static void test_tscf_decode_short_v1_header(void **state)
         -1);
 }
 
+/*
+ * Tests that the encoder and decoder reject an invalid use_udp value.
+ */
 static void test_tscf_invalid_udp_flags(void **state)
 {
     (void)state;
@@ -379,6 +428,10 @@ static void test_tscf_invalid_udp_flags(void **state)
         -1);
 }
 
+/*
+ * Tests that the decoder rejects an incomplete V0 header when
+ * UDP encapsulation is enabled.
+ */
 static void test_tscf_decode_short_v0_udp_header(void **state)
 {
     (void)state;
@@ -397,6 +450,10 @@ static void test_tscf_decode_short_v0_udp_header(void **state)
         -1);
 }
 
+/*
+ * Tests that the decoder rejects an incomplete V1 header when
+ * UDP encapsulation is enabled.
+ */
 static void test_tscf_decode_short_v1_udp_header(void **state)
 {
     (void)state;
@@ -415,6 +472,10 @@ static void test_tscf_decode_short_v1_udp_header(void **state)
         -1);
 }
 
+/*
+ * Tests output buffer size validation: encoding must fail when the
+ * buffer is too small and succeed when it is exactly large enough.
+ */
 static void test_tscf_encode_buffer_size(void **state)
 {
     (void)state;
@@ -443,6 +504,10 @@ static void test_tscf_encode_buffer_size(void **state)
         (int)required_len);
 }
 
+/*
+ * Tests encoding and decoding with the maximum supported V0
+ * sequence number (8 bits) and timestamp (32 bits).
+ */
 static void test_tscf_v0_max_values(void **state)
 {
     (void)state;

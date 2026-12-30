@@ -1,4 +1,3 @@
-
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
@@ -21,6 +20,7 @@ static const uint8_t test_acf[] = {
     0x50, 0x60, 0x70, 0x80
 };
 
+/* Expected NTSCF Version 0 packet without UDP encapsulation. */
 static const uint8_t golden_packet_v0[] = {
     0x82, 0x80, 0x10, 0x78,
     0x11, 0x22, 0x33, 0x44,
@@ -30,6 +30,8 @@ static const uint8_t golden_packet_v0[] = {
     0x00, 0x00, 0x00, 0x00,
     0x00, 0x01, 0x00, 0x42
 };
+
+/* Expected NTSCF Version 0 packet preceded by the UDP encapsulation header. */
 static const uint8_t golden_packet_v0_udp[] = {
     0x12, 0x34, 0x56, 0x78,
     0x82, 0x80, 0x10, 0x78,
@@ -41,6 +43,7 @@ static const uint8_t golden_packet_v0_udp[] = {
     0x00, 0x01, 0x00, 0x42
 };
 
+/* Expected NTSCF Version 1 packet preceded by the UDP encapsulation header. */
 static const uint8_t golden_packet_v1_udp[] = {
     0x12, 0x34, 0x56, 0x78,
     0x82, 0x90, 0x00, 0x00,
@@ -56,6 +59,7 @@ static const uint8_t golden_packet_v1_udp[] = {
     0x00, 0x01, 0x00, 0x42
 };
 
+/* Expected NTSCF Version 1 packet without UDP encapsulation. */
 static const uint8_t golden_packet_v1[] = {
     0x82, 0x90, 0x00, 0x00,
     0x12, 0x34, 0x56, 0x78,
@@ -70,6 +74,8 @@ static const uint8_t golden_packet_v1[] = {
     0x00, 0x01, 0x00, 0x42
 };
 
+/* Encode and decode an NTSCF Version 0 packet, checking the payload and
+ * sequence number. Version 0 stores only the least significant 8 sequence bits. */
 static void test_ntscf_roundtrip_v0(void **state)
 {
     (void)state;
@@ -103,9 +109,10 @@ static void test_ntscf_roundtrip_v0(void **state)
     assert_int_equal(decoded_len, sizeof(test_acf));
     assert_int_equal(decoded_seq, TEST_SEQ_NUM & 0xFFU);
     assert_memory_equal(decoded_acf, test_acf, sizeof(test_acf));
-
 }
 
+/* Verify the Version 1 round trip, including preservation of the full
+ * sequence number and the complete ACF payload. */
 static void test_ntscf_roundtrip_v1(void **state)
 {
     (void)state;
@@ -141,6 +148,8 @@ static void test_ntscf_roundtrip_v1(void **state)
     assert_memory_equal(decoded_acf, test_acf, sizeof(test_acf));
 }
 
+/* Verify that Version 0 encoding and decoding also work when the
+ * four-byte UDP encapsulation header is included in the buffer. */
 static void test_ntscf_roundtrip_udp(void **state)
 {
     (void)state;
@@ -176,6 +185,8 @@ static void test_ntscf_roundtrip_udp(void **state)
     assert_memory_equal(decoded_acf, test_acf, sizeof(test_acf));
 }
 
+/* Ensure that decoding rejects a packet whose Stream ID does not match
+ * the expected stream identifier. */
 static void test_ntscf_wrong_stream_id(void **state)
 {
     (void)state;
@@ -208,6 +219,8 @@ static void test_ntscf_wrong_stream_id(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Check that the decoder rejects a packet when its supplied length is
+ * shorter than the encoded packet length. */
 static void test_ntscf_truncated_packet(void **state)
 {
     (void)state;
@@ -240,6 +253,8 @@ static void test_ntscf_truncated_packet(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Verify that encoding fails when the output buffer cannot hold the
+ * required NTSCF header and ACF payload. */
 static void test_ntscf_small_output_buffer(void **state)
 {
     (void)state;
@@ -258,6 +273,8 @@ static void test_ntscf_small_output_buffer(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Check rejection of missing required encoder inputs and decoder output
+ * pointers. The decoder call supplies NULL for all three output arguments. */
 static void test_ntscf_null_arguments(void **state)
 {
     (void)state;
@@ -288,6 +305,7 @@ static void test_ntscf_null_arguments(void **state)
         -1);
 }
 
+/* Ensure that the encoder rejects a version value that is not supported. */
 static void test_encode_unsupported_version(void **state)
 {
     (void)state;
@@ -311,7 +329,8 @@ static void test_encode_unsupported_version(void **state)
     assert_int_equal(result, -1);
 }
 
-
+/* Compare a Version 0 packet produced by the encoder byte-for-byte with
+ * a predefined golden vector from the expected packet layout. */
 static void test_golden_vector_v0_encode(void **state)
 {
     (void)state;
@@ -355,6 +374,8 @@ static void test_golden_vector_v0_encode(void **state)
     );
 }
 
+/* Decode the Version 0 golden vector and verify the decoded ACF-I2C
+ * message, sequence number, payload size and I2C data byte. */
 static void test_golden_vector_v0_decode(void **state)
 {
     (void)state;
@@ -394,6 +415,8 @@ static void test_golden_vector_v0_decode(void **state)
     );
 }
 
+/* Check that Version 0 encoding with UDP encapsulation exactly matches
+ * the predefined packet bytes, including the encapsulation header. */
 static void test_golden_vector_v0_udp_encode(void **state)
 {
     (void)state;
@@ -432,6 +455,8 @@ static void test_golden_vector_v0_udp_encode(void **state)
     );
 }
 
+/* Decode the Version 0 UDP golden vector and verify that the returned
+ * ACF pointer skips the encapsulation and NTSCF headers. */
 static void test_golden_vector_v0_udp_decode(void **state)
 {
     (void)state;
@@ -463,6 +488,8 @@ static void test_golden_vector_v0_udp_decode(void **state)
     assert_int_equal(Avtp_I2C_GetI2CData((Avtp_I2C_t *)acf_data), 0x42);
 }
 
+/* Verify Version 1 packet construction with UDP encapsulation against
+ * the complete expected byte sequence. */
 static void test_golden_vector_v1_udp_encode(void **state)
 {
     (void)state;
@@ -501,6 +528,8 @@ static void test_golden_vector_v1_udp_encode(void **state)
     );
 }
 
+/* Decode the Version 1 UDP golden vector and check its full sequence
+ * number, ACF payload location, length and I2C data value. */
 static void test_golden_vector_v1_udp_decode(void **state)
 {
     (void)state;
@@ -535,6 +564,8 @@ static void test_golden_vector_v1_udp_decode(void **state)
     );
 }
 
+/* Compare Version 1 encoding without UDP encapsulation against its
+ * predefined golden packet, checking both length and every byte. */
 static void test_golden_vector_v1_encode(void **state)
 {
     (void)state;
@@ -567,6 +598,8 @@ static void test_golden_vector_v1_encode(void **state)
     );
 }
 
+/* Decode the Version 1 golden vector without UDP encapsulation and
+ * validate the decoded ACF-I2C message and full sequence number. */
 static void test_golden_vector_v1_decode(void **state)
 {
     (void)state;
@@ -601,6 +634,7 @@ static void test_golden_vector_v1_decode(void **state)
     );
 }
 
+/* Ensure that the encoder rejects an ACF payload with zero length. */
 static void test_encode_zero_length_acf(void **state)
 {
     (void)state;
@@ -618,6 +652,8 @@ static void test_encode_zero_length_acf(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Verify that a buffer whose size is exactly the required packet length
+ * is accepted and produces the expected golden packet. */
 static void test_encode_exact_fit_buffer(void **state)
 {
     (void)state;
@@ -643,6 +679,8 @@ static void test_encode_exact_fit_buffer(void **state)
     assert_memory_equal(pdu, golden_packet_v0, sizeof(golden_packet_v0));
 }
 
+/* Check that the decoder rejects each required output pointer when it
+ * is NULL, rather than attempting to write through an invalid pointer. */
 static void test_decode_null_output_pointers(void **state)
 {
     (void)state;
@@ -679,6 +717,8 @@ static void test_decode_null_output_pointers(void **state)
     );
 }
 
+/* Verify that a packet shorter than the Version 0 NTSCF header is
+ * rejected before the decoder accesses header fields. */
 static void test_decode_short_v0_header(void **state)
 {
     (void)state;
@@ -700,6 +740,8 @@ static void test_decode_short_v0_header(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Verify that a packet shorter than the Version 1 NTSCF header is
+ * rejected by the decoder. */
 static void test_decode_short_v1_header(void **state)
 {
     (void)state;
@@ -721,6 +763,8 @@ static void test_decode_short_v1_header(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Check that decoding fails if the buffer is too short to contain the
+ * complete UDP encapsulation header. */
 static void test_decode_short_udp_header(void **state)
 {
     (void)state;
@@ -742,6 +786,8 @@ static void test_decode_short_udp_header(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Check that decoding rejects a UDP-encapsulated Version 1 packet when
+ * the buffer does not contain the complete UDP and NTSCF headers. */
 static void test_decode_short_udp_v1_header(void **state)
 {
     (void)state;
@@ -763,6 +809,8 @@ static void test_decode_short_udp_v1_header(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Verify that the decoder rejects a Version 1 packet whose ACF payload
+ * is truncated by one byte. */
 static void test_decode_truncated_v1_payload(void **state)
 {
     const uint8_t *acf_data = NULL;
@@ -783,6 +831,8 @@ static void test_decode_truncated_v1_payload(void **state)
         -1);
 }
 
+/* Verify that a UDP-encapsulated Version 0 packet with a one-byte-short
+ * ACF payload is rejected. */
 static void test_decode_truncated_v0_udp_payload(void **state)
 {
     const uint8_t *acf_data = NULL;
@@ -803,6 +853,8 @@ static void test_decode_truncated_v0_udp_payload(void **state)
         -1);
 }
 
+/* Verify that a UDP-encapsulated Version 1 packet with a truncated ACF
+ * payload is rejected. */
 static void test_decode_truncated_v1_udp_payload(void **state)
 {
     const uint8_t *acf_data = NULL;
@@ -823,6 +875,8 @@ static void test_decode_truncated_v1_udp_payload(void **state)
         -1);
 }
 
+/* Verify that a non-UDP Version 0 packet with a truncated ACF payload
+ * is rejected by the decoder. */
 static void test_decode_truncated_v0_payload(void **state)
 {
     const uint8_t *acf_data = NULL;
@@ -843,6 +897,7 @@ static void test_decode_truncated_v0_payload(void **state)
         -1);
 }
 
+/* Ensure that the encoder rejects a use_udp argument other than 0 or 1. */
 static void test_encode_invalid_udp_flag(void **state)
 {
     (void)state;
@@ -863,6 +918,7 @@ static void test_encode_invalid_udp_flag(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Ensure that the decoder rejects a use_udp argument other than 0 or 1. */
 static void test_decode_invalid_udp_flag(void **state)
 {
     (void)state;
@@ -884,6 +940,7 @@ static void test_decode_invalid_udp_flag(void **state)
     assert_int_equal(ret, -1);
 }
 
+/* Register and execute the complete NTSCF encoder/decoder test suite. */
 int main(void)
 {
     const struct CMUnitTest tests[] = {
