@@ -2,8 +2,10 @@
 
 The laptop (`controller/`) accesses I2C devices on the Nucleo board (`target/`) via ACF_I2C
 messages (IEEE 1722-2025, 9.4.16) in the configured NTSCF or TSCF format over UDP (port 17220).
-The target only replays the I2C bus events and sends the responses back, all device
-knowledge lives in the controller.
+The application uses full-format ACF_I2C messages; ACF_I2C_BRIEF is not used by the demo.
+The PC creates remote I2C requests directly, and the target executes them on its local I2C bus.
+This is an integrated network-controlled setup, not a transparent bridge between two physical
+I2C buses, so it does not use clock stretching. Device-specific drivers remain on the PC.
 
 | Folder | Content |
 |---|---|
@@ -135,7 +137,10 @@ The listener does not know the devices. Write bytes are buffered and sent on the
 or at the first read of a transaction, because Zephyr runs a whole I2C transaction in one call.
 The board logs every received frame and every response on the serial console.
 
-Errors are answered with TR1 and an exception code and abort the transaction: NACK (no
+The controller sets TRR on every request, asking for a response to each message. The target
+also checks that messages within an active transaction use the same transaction number; a
+mismatch returns TR1 with exception `0xB` and aborts that transaction. Errors requested by TRR
+are answered with TR1 and an exception code and abort the transaction: NACK (no
 exception), bus timeout (0x8), bus busy (0x9), wrong bus ID (0xA, the target only has bus 0),
 request without START (0xC), request that does not fit the current phase (0xD), and the project
 specific codes `I2C1722_EXC_UNSUPPORTED` (0x4: CR2, CR8, reserved codes) and

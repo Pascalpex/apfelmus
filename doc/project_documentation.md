@@ -183,6 +183,8 @@ The communication process consists of a request from the PC controller and a cor
 
 This request-response mechanism allows the PC application to use remote I²C operations through an interface similar to conventional I²C read and write functions.
 
+The demonstration uses the integrated network-controlled arrangement: the PC generates ACF-I²C requests directly, and the STM32 executes them on its local I²C bus. There is no physical I²C bus at the PC to transparently bridge, and the implementation does not use clock stretching.
+
 ### 2.4 Hardware Components and Connections
 
 The hardware setup consists of the PC, the STM32 NUCLEO-F439ZI development board and the I²C peripherals connected to the target. Board connections and configuration are covered in Chapter 5.
@@ -321,7 +323,7 @@ The command code determines which I²C operation should be executed. Depending o
 
 The target processes the received ACF-I²C messages and generates corresponding responses. ACF-I²C responses can carry acknowledgements, received data or error information; the target's current error-response behavior is described in Section 4.7.
 
-The project uses the Full-format ACF-I²C message handling implementation. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
+The application uses the Full-format ACF-I²C message handling implementation. Although Open1722 also provides ACF-I²C_BRIEF field accessors, this application does not currently use the abbreviated format. Message fields are described in Section 3.7, and the project-specific command and response codes are listed in Section 4.2.
 
 ### 3.6 UDP (User Datagram Protocol)
 
@@ -703,7 +705,7 @@ Depending on the received commands, operations can include:
 - Executing combined write and read transactions.
 - Handling transaction termination and generating response messages.
 
-The listener generates response ACF-I²C messages describing the execution results.
+The listener requires commands within an active transaction to carry the same `transaction_num`. A mismatch is answered with TR1 and exception code `0xB` when the request's TRR bit asks for a response, and aborts the active transaction. In general, the listener generates a response only when the individual request has TRR set; generated responses are packed densely into the reply. The controller API sets TRR on every request, so normal application calls request a response to every command.
 
 **Response encoding**
 

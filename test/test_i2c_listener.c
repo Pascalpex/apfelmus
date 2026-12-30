@@ -115,11 +115,16 @@ static Avtp_I2C_t req[MAX_MSGS];
 static Avtp_I2C_t rsp[MAX_MSGS];
 static size_t nreq;
 
-static void add(uint8_t code, uint8_t data)
+static void add_with_options(uint8_t code, uint8_t data, uint8_t transaction_num, bool trr)
 {
-    Avtp_I2C_CreateAcfMessage(&req[nreq], code, true, (uint8_t)nreq, 0, AVTP_I2C_EXC_NONE, data);
+    Avtp_I2C_CreateAcfMessage(&req[nreq], code, trr, transaction_num, 0, AVTP_I2C_EXC_NONE, data);
     Avtp_I2C_SetI2CBusId(&req[nreq], 0);
     nreq++;
+}
+
+static void add(uint8_t code, uint8_t data)
+{
+    add_with_options(code, data, 1, true);
 }
 
 static size_t run(void)
@@ -219,6 +224,34 @@ static void listener_response_fields(void **state)
     run();
     assert_int_equal(Avtp_I2C_GetTransactionNum(&rsp[0]), 0x77);
     assert_int_equal(Avtp_I2C_GetI2CBusId(&rsp[0]), 0);
+}
+
+static void listener_transaction_num_mismatch(void **state)
+{
+    (void)state;
+    add_with_options(AVTP_I2C_CODE_CR1, 0x50 << 1, 0x10, true);
+    add_with_options(AVTP_I2C_CODE_CR3, 0x42, 0x11, true);
+    add_with_options(AVTP_I2C_CODE_CR4, 0, 0x10, true);
+
+    assert_int_equal(run(), 3);
+    expect_rsp(0, AVTP_I2C_CODE_TR2, AVTP_I2C_EXC_NONE);
+    expect_rsp(1, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_TRANSACTION_NUM);
+    expect_rsp(2, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR);
+    assert_int_equal(fake.calls, 0);
+}
+
+static void listener_suppresses_unrequested_responses(void **state)
+{
+    (void)state;
+    add_with_options(AVTP_I2C_CODE_CR1, 0x50 << 1, 1, false);
+    add_with_options(AVTP_I2C_CODE_CR3, 0x42, 1, false);
+    add_with_options(AVTP_I2C_CODE_CR4, 0, 1, false);
+
+    assert_int_equal(run(), 0);
+    assert_int_equal(fake.call, FAKE_WRITE);
+    assert_int_equal(fake.addr, 0x50);
+    assert_int_equal(fake.num_written, 1);
+    assert_int_equal(fake.written[0], 0x42);
 }
 
 /* ---------------- bus errors ---------------- */
@@ -374,6 +407,8 @@ int main(void)
         cmocka_unit_test_setup(listener_write_read, setup),
         cmocka_unit_test_setup(listener_read, setup),
         cmocka_unit_test_setup(listener_response_fields, setup),
+        cmocka_unit_test_setup(listener_transaction_num_mismatch, setup),
+        cmocka_unit_test_setup(listener_suppresses_unrequested_responses, setup),
         /* bus errors */
         cmocka_unit_test_setup(listener_write_nack, setup),
         cmocka_unit_test_setup(listener_read_timeout, setup),

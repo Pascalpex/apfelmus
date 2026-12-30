@@ -43,7 +43,8 @@ extern "C" {
  * The bus ID is copied into the responses; everything runs on i2c_dev (bus ID 0).
  * Errors are answered with TR1 and an exception code (IEEE 1722-2025, Table 29,
  * plus I2C1722_EXC_* from i2c1722.h) and abort the transaction.
- * Responses are packed densely into responses (one per request).
+ * A response is generated only for requests with TRR set; generated responses
+ * are packed densely into responses.
  * The transaction state is kept between calls, so a transaction may span lists.
  *
  * @return Number of response messages generated before processing stopped.

@@ -53,6 +53,7 @@ typedef struct {
     bool active;            /* between CR1 and the end of the transaction */
     uint8_t address;
     bool read;              /* read phase: CR1 with R bit, or after CR5 */
+    uint8_t transaction_num;
 
     uint8_t write_data[WRITE_BUF_SIZE];
     size_t write_length;
@@ -73,6 +74,18 @@ static void create_response(const Avtp_I2C_t *request, Avtp_I2C_t *response,
                               Avtp_I2C_GetTransactionNum(request), Avtp_I2C_GetEvt(request),
                               exception_code, response_data);
     Avtp_I2C_SetI2CBusId(response, Avtp_I2C_GetI2CBusId(request));
+}
+
+static bool create_response_if_requested(const Avtp_I2C_t *request, Avtp_I2C_t *response,
+                                         uint8_t response_code, uint8_t exception_code,
+                                         uint8_t response_data)
+{
+    if (!Avtp_I2C_IsTrr(request)) {
+        return false;
+    }
+
+    create_response(request, response, response_code, exception_code, response_data);
+    return true;
 }
 
 /* Ends the transaction, e.g. after an error. Following requests need a new CR1. */
@@ -135,7 +148,7 @@ static bool count_reads(const Avtp_I2C_t *requests, size_t num_requests,
  * without a running transaction (0xC), requests that do not fit the current
  * phase (0xD), unsupported codes and full buffers (I2C1722_EXC_*).
  *
- * @return true if a response was created.
+ * @return true if a response was requested and created.
  */
 static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requests,
                             size_t num_requests, size_t index, Avtp_I2C_t *response)
@@ -150,17 +163,23 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
     int ret;
 
     if (Avtp_I2C_GetI2CBusId(request) != LISTENER_BUS_ID) {
-        create_response(request, response, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_CONTROLLER_CONFLICT,
-                        0);
-        return true;
+        return create_response_if_requested(request, response, AVTP_I2C_CODE_TR1,
+                                            AVTP_I2C_EXC_CONTROLLER_CONFLICT, 0);
+    }
+
+    if (t->active &&
+        Avtp_I2C_GetTransactionNum(request) != t->transaction_num) {
+        abort_transaction();
+        return create_response_if_requested(request, response, AVTP_I2C_CODE_TR1,
+                                            AVTP_I2C_EXC_TRANSACTION_NUM, 0);
     }
 
     /* Everything except START needs a running transaction */
     if (!t->active && (code == AVTP_I2C_CODE_CR3 || code == AVTP_I2C_CODE_CR4 ||
                        code == AVTP_I2C_CODE_CR5 || code == AVTP_I2C_CODE_CR6 ||
                        code == AVTP_I2C_CODE_CR7)) {
-        create_response(request, response, AVTP_I2C_CODE_TR1, AVTP_I2C_EXC_START_ERROR, 0);
-        return true;
+        return create_response_if_requested(request, response, AVTP_I2C_CODE_TR1,
+                                            AVTP_I2C_EXC_START_ERROR, 0);
     }
 
     switch (code) {
@@ -169,6 +188,7 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
         t->active = true;
         t->address = data >> 1;
         t->read = (data & 0x01U) != 0U;
+        t->transaction_num = Avtp_I2C_GetTransactionNum(request);
         break;
 
     case AVTP_I2C_CODE_CR3: /* buffer one write byte */
@@ -255,12 +275,11 @@ static bool execute_request(const struct device *i2c_dev, const Avtp_I2C_t *requ
 
     if (rsp_code == AVTP_I2C_CODE_TR1 || exc != AVTP_I2C_EXC_NONE) {
         abort_transaction();
-        create_response(request, response, AVTP_I2C_CODE_TR1, exc, 0);
-        return true;
+        return create_response_if_requested(request, response, AVTP_I2C_CODE_TR1, exc, 0);
     }
 
-    create_response(request, response, rsp_code, AVTP_I2C_EXC_NONE, rsp_data);
-    return true;
+    return create_response_if_requested(request, response, rsp_code, AVTP_I2C_EXC_NONE,
+                                        rsp_data);
 }
 
 size_t i2c_listener_execute(const struct device *i2c_dev, const Avtp_I2C_t *requests,
@@ -269,10 +288,9 @@ size_t i2c_listener_execute(const struct device *i2c_dev, const Avtp_I2C_t *requ
     size_t rsp_count = 0;
 
     for (size_t i = 0; i < num_requests; i++) {
-        if (!execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
-            break;
+        if (execute_request(i2c_dev, requests, num_requests, i, &responses[rsp_count])) {
+            rsp_count++;
         }
-        rsp_count++;
     }
     return rsp_count;
 }
