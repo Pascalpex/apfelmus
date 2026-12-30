@@ -150,6 +150,3 @@ cmake -S test -B test/build
 cmake --build test/build --target unittests
 ctest --test-dir test/build --output-on-failure
 ```
-
-`target/src/i2c_test_listener.c` contains old on-target tests that were written for the
-previous listener. They are not part of the build.
