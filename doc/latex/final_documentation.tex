@@ -1,5 +1,183 @@
 \documentclass{article}
 \usepackage[utf8]{inputenc}
+% Packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{setspace}
+
+% Page layout
+\geometry{
+    left=2.5cm,
+    right=2.5cm,
+    top=2.5cm,
+    bottom=2.5cm
+}
+
+\onehalfspacing
+
 \begin{document}
-This is our documentation
+
+% ------------------------------------------------
+% Title Page
+% ------------------------------------------------
+
+\begin{titlepage}
+    \centering
+
+    \vspace*{2cm}
+
+    {\Large Real-Time Systems\par}
+
+    \vspace{2cm}
+
+    {\Huge\bfseries I2C Communication using IEEE 1722\par}
+
+    \vspace{1.5cm}
+
+    {\Large Project Documentation\par}
+
+    \vfill
+
+    \begin{tabular}{ll}
+        Semester: & [Semester] \\
+        Course: & Real-Time Systems \\
+        Team Members: & [Name 1] \\
+                      & [Name 2] \\
+                      & [Name 3] \\
+                      & [Name 4] \\
+    \end{tabular}
+
+    \vspace{2cm}
+
+    {\large \today\par}
+
+\end{titlepage}
+
+% ------------------------------------------------
+% Table of Contents
+% ------------------------------------------------
+
+\tableofcontents
+\newpage
+
+% ------------------------------------------------
+% 1. Introduction
+% ------------------------------------------------
+
+\section{Introduction}
+
+\subsection{Project Overview}
+
+\subsection{Task Description and Objectives}
+
+\subsection{Potential Applications and Use Cases}
+
+\subsection{Project Scope and Limitations}
+
+
+% ------------------------------------------------
+% 2. System Architecture
+% ------------------------------------------------
+
+\section{System Architecture}
+
+\subsection{Overall System Architecture}
+
+\subsection{Hardware Architecture}
+
+\subsection{Controller and Target Responsibilities}
+
+\subsection{Software Architecture and Module Structure}
+
+\subsection{Communication Flow}
+
+
+% ------------------------------------------------
+% 3. Communication Protocols and Technical Implementation
+% ------------------------------------------------
+
+\section{Communication Protocols and Technical Implementation}
+
+\subsection{I2C Basics}
+
+\subsection{IEEE 1722 / AVTP}
+
+\subsection{TSCF and NTSCF}
+
+\subsection{ACF-I2C}
+
+\subsection{ABB and GBB}
+
+\subsection{UDP Encapsulation}
+
+\subsection{Software Implementation}
+
+\subsection{Testing and Verification}
+
+\subsection{Technical Challenges and Solutions}
+
+
+% ------------------------------------------------
+% 4. Contribution to Open1722
+% ------------------------------------------------
+
+\section{Contribution to Open1722}
+
+
+% ------------------------------------------------
+% 5. Team Organization and Objectives
+% ------------------------------------------------
+\section{Team Organization and Objectives}
+
+\subsection{Collaboration and Workflow}
+
+\subsection{Use of AI Tools}
+
+\subsection{Learning Outcomes}
+
+
+% ------------------------------------------------
+% 6. Conclusion
+% ------------------------------------------------
+
+\section{Conclusion}
+
+\subsection{Summary of Achievements}
+
+\subsection{Reflection on Project Objectives}
+
+\subsection{Future Improvements}
+
+
+% ------------------------------------------------
+% References
+% ------------------------------------------------
+
+\newpage
+\begin{thebibliography}{9}
+
+\bibitem{ieee1722}
+IEEE, \textit{IEEE Standard for Audio Video Bridging (AVB) Systems},
+IEEE 1722.
+
+\bibitem{open1722}
+Open1722 Project, \textit{GitHub Repository}.
+\url{https://github.com/COVESA/Open1722}
+
+\end{thebibliography}
+
+
+% ------------------------------------------------
+% Appendix
+% ------------------------------------------------
+
+\newpage
+\appendix
+
+
+
 \end{document}
