@@ -23,6 +23,7 @@ The shared compile-time AVTP settings are in `src/common/avtp_config.h`:
 ```c
 #define I2C1722_AVTP_FORMAT AVTP_FORMAT_TSCF
 #define I2C1722_AVTP_VERSION AVTPDU_VERSION_1
+#define I2C1722_ACF_FORMAT I2C1722_ACF_FORMAT_FULL
 ```
 
 Set `I2C1722_AVTP_FORMAT` to one of:
@@ -36,10 +37,22 @@ Set `I2C1722_AVTP_VERSION` to `AVTPDU_VERSION_0` or `AVTPDU_VERSION_1`.
 Both format implementations support versions 0 and 1; the selected version controls
 the format-specific header layout and fields.
 
-The default settings shown above select TSCF version 1. The controller and target
-share this header, so rebuild both after changing either setting. They must use the
-same format and version to decode each other's packets. These settings are
-compile-time selections; the peers do not negotiate a format at runtime.
+Set `I2C1722_ACF_FORMAT` independently to one of:
+
+| Value | ACF message layout | Per-message size |
+|---|---|---:|
+| `I2C1722_ACF_FORMAT_FULL` | Full ACF-I2C, including the message timestamp field | 16 bytes |
+| `I2C1722_ACF_FORMAT_BRIEF` | ACF-I2C_BRIEF, without a message timestamp field | 8 bytes |
+
+This setting selects the inner ACF-I2C message layout; it is separate from the
+outer NTSCF/TSCF transport selection. TSCF's AVTP timestamp is still available
+when using either ACF message layout.
+
+The default settings shown above select TSCF version 1 with Full ACF-I2C.
+The controller and target share this header, so rebuild both after changing a
+setting. They must use the same AVTP transport, version and ACF-I2C layout to
+decode each other's packets. These are compile-time selections; the peers do
+not negotiate formats at runtime.
 
 ## Requirements
 
@@ -55,6 +68,8 @@ compile-time selections; the peers do not negotiate a format at runtime.
 | MPU-6050 accelerometer/gyroscope | `0x68` (AD0 pin to GND) |
 | SSD1306 OLED 128x64 | `0x3C` (some modules: `0x3D`) |
 | 16x2 LCD (HD44780 + PCF8574) | `0x27` |
+| BMP180 pressure/temperature sensor | `0x77` (fixed) |
+| BMP280 / BME280 pressure/temperature(/humidity) sensor, e.g. GY-BME280 | `0x76` (SDO to GND), `0x77` with SDO high |
 
 For the target firmware, the following Zephyr environment is required:
 
@@ -115,6 +130,8 @@ make
 | `fram_read [len]` | Reads `len` bytes (1..256, default 5) from FRAM address `0x0010`, prints hex and text |
 | `bh1750` | One-time measurement every 5 s, prints raw value and lux, until Ctrl-C |
 | `mpu6050` | Every 5 s acceleration [g], rotation rate [°/s] and temperature [°C], until Ctrl-C |
+| `bmp180` | Every 5 s temperature [°C] and pressure [hPa], until Ctrl-C |
+| `bmp280` | Every 5 s temperature [°C] and pressure [hPa], plus humidity [%RH] on a BME280, until Ctrl-C |
 | `oled` | Shows each typed line centered on the OLED (upper case letters, digits and `! . - :`, max. 21 characters), `q!` to quit |
 | `display` | Shows each typed line on the LCD (16 characters visible), `q!` to quit |
 

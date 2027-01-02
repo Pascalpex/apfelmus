@@ -58,9 +58,9 @@ static const struct device *i2c_bus = DEVICE_DT_GET(DT_ALIAS(i2c1722_bus));
 
 /* static: keeps the buffers off the main stack */
 static uint8_t rx_buf[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)];
-static Avtp_I2C_t msgs[I2C1722_MAX_MSGS];
+static i2c1722_message_t msgs[I2C1722_MAX_MSGS];
 static uint8_t tx_buf[I2C1722_MAX_PDU_SIZE(I2C1722_MAX_MSGS)];
-static Avtp_I2C_t rsp_msgs[I2C1722_MAX_MSGS];
+static i2c1722_message_t rsp_msgs[I2C1722_MAX_MSGS];
 static uint32_t tx_seq; /* sequence number of the target's own stream */
 
 /* from create_listener_socket_udp() in Open1722 examples/acf-can/zephyr */
@@ -190,7 +190,10 @@ int main(void)
 
         uint32_t seq;
         // extracts the ACF-I2C messages from the received UDP packet
-        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_AVTP_FORMAT, I2C1722_CONTROLLER_STREAM_ID, msgs, I2C1722_MAX_MSGS, &seq, &rx_timestamp);
+        int n = avtp_to_i2c(rx_buf, (size_t)len, 1, I2C1722_AVTP_FORMAT,
+                            (i2c1722_acf_format_t)I2C1722_ACF_FORMAT,
+                            I2C1722_CONTROLLER_STREAM_ID, msgs, I2C1722_MAX_MSGS,
+                            &seq, &rx_timestamp);
                             
         if (n < 0) {
             LOG_ERR("Invalid number of I2C messages: %d", n);
@@ -234,7 +237,12 @@ int main(void)
         if (rsp_count > 0) {
 
             uint32_t current_seq = tx_seq++;
-            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1, I2C1722_AVTP_FORMAT, I2C1722_AVTP_VERSION, I2C1722_TARGET_STREAM_ID, current_seq, t3, rsp_msgs, (uint8_t)rsp_count);
+            int rsp_len = i2c_to_avtp(tx_buf, sizeof(tx_buf), 1,
+                                      I2C1722_AVTP_FORMAT,
+                                      (i2c1722_acf_format_t)I2C1722_ACF_FORMAT,
+                                      I2C1722_AVTP_VERSION,
+                                      I2C1722_TARGET_STREAM_ID, current_seq, t3,
+                                      rsp_msgs, (uint8_t)rsp_count);
             if (rsp_len < 0 ||
                 sendto(fd, tx_buf, (size_t)rsp_len, 0, (struct sockaddr *)&src, src_len) < 0)
             {

@@ -62,10 +62,72 @@ extern "C" {
  * It sets the requested I2C command code, transaction number and data byte,
  * and assigns the message to I2C bus 0.
  */
-static void create_msg(Avtp_I2C_t *msgs, uint8_t code, uint8_t txn, uint8_t data)
+static void create_msg(i2c1722_message_t *message, uint8_t code, uint8_t txn, uint8_t data)
 {
-    Avtp_I2C_CreateAcfMessage(msgs, code, false, txn, 0, AVTP_I2C_EXC_NONE, data);
-    Avtp_I2C_SetI2CBusId(msgs, 0);
+    memset(message, 0, sizeof(*message));
+    message->code = code;
+    message->transaction_num = txn;
+    message->exception_code = AVTP_I2C_EXC_NONE;
+    message->data = data;
+    message->bus_id = 0;
+}
+
+typedef struct {
+    uint8_t response[I2C1722_MAX_PDU_SIZE(1)];
+    size_t response_length;
+    i2c1722_acf_format_t acf_format;
+    int sends;
+} fake_link_t;
+
+static int fake_link_send(void *context, const uint8_t *pdu, size_t length)
+{
+    fake_link_t *fake = (fake_link_t *)context;
+    i2c1722_message_t requests[I2C1722_MAX_MSGS];
+    i2c1722_message_t response;
+    memset(&response, 0, sizeof(response));
+    uint32_t seq_num;
+    uint64_t timestamp;
+    int count = avtp_to_i2c(pdu, length, 1, AVTP_FORMAT_NTSCF, fake->acf_format,
+                            I2C1722_CONTROLLER_STREAM_ID, requests,
+                            I2C1722_MAX_MSGS, &seq_num, &timestamp);
+
+    if (count <= 0) {
+        return -1;
+    }
+
+    response.code = AVTP_I2C_CODE_TR5;
+    response.transaction_num = requests[0].transaction_num;
+    response.bus_id = requests[0].bus_id;
+    int response_length = i2c_to_avtp(
+        fake->response, sizeof(fake->response), 1, AVTP_FORMAT_NTSCF,
+        fake->acf_format, AVTPDU_VERSION_0, I2C1722_TARGET_STREAM_ID,
+        seq_num, 0, &response, 1);
+    if (response_length <= 0) {
+        return -1;
+    }
+
+    fake->response_length = (size_t)response_length;
+    fake->sends++;
+    return 0;
+}
+
+static int fake_link_recv(void *context, uint8_t *pdu, size_t max_length)
+{
+    fake_link_t *fake = (fake_link_t *)context;
+
+    if (fake->response_length > max_length) {
+        return -1;
+    }
+
+    memcpy(pdu, fake->response, fake->response_length);
+    return (int)fake->response_length;
+}
+
+static int fake_link_timestamp(void *context, uint64_t *timestamp)
+{
+    (void)context;
+    *timestamp = 0;
+    return 0;
 }
 
 /*
@@ -80,7 +142,7 @@ static void create_msg(Avtp_I2C_t *msgs, uint8_t code, uint8_t txn, uint8_t data
 static void i2c1722_wire_format(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(1)];
-    Avtp_I2C_t msgs;
+    i2c1722_message_t msgs;
     const uint8_t expected[] = {
         0x00, 0x00, 0x00, 0x00, /* UDP encapsulation: encapsulation_seq_no = 0 */
         0x82, 0x80, 0x10, 0x00, /* NTSCF: subtype, sv = 1, ntscf_data_length = 16, seq = 0 */
@@ -98,6 +160,7 @@ static void i2c1722_wire_format(void **state)
     assert_int_equal(i2c_to_avtp(
     pdu, sizeof(pdu), 1,
     AVTP_FORMAT_NTSCF,
+    I2C1722_ACF_FULL,
     AVTPDU_VERSION_0,
     I2C1722_CONTROLLER_STREAM_ID,
     0,
@@ -106,6 +169,98 @@ static void i2c1722_wire_format(void **state)
     1),
                      sizeof(expected));
     assert_memory_equal(pdu, expected, sizeof(expected));
+}
+
+static void i2c1722_brief_wire_format(void **state)
+{
+    (void)state;
+    uint8_t pdu[I2C1722_MAX_PDU_SIZE(1)];
+    i2c1722_message_t req;
+    i2c1722_message_t rsp[MAX_MSGS];
+    uint32_t seq = 0;
+    uint64_t received_timestamp = 0;
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x00, 0x00, /* UDP encapsulation */
+        0x82, 0x80, 0x08, 0x00, /* NTSCF V0, eight-byte ACF payload */
+        0xAA, 0xBB, 0xCC, 0xDD, /* stream_id */
+        0xEE, 0xFF, 0x00, 0x10,
+        0x20, 0x02, 0x00, 0x00, /* ACF_I2C_BRIEF, length = two quadlets */
+        0x00, 0x05, 0x00, 0x90, /* CR1, transaction_num = 5, address 0x48 + write */
+    };
+
+    create_msg(&req, AVTP_I2C_CODE_CR1, 0x05, 0x48 << 1);
+    int len = i2c_to_avtp(
+        pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_BRIEF,
+        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, &req, 1);
+
+    assert_int_equal(len, sizeof(expected));
+    assert_memory_equal(pdu, expected, sizeof(expected));
+    assert_int_equal(
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_BRIEF,
+                    I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq,
+                    &received_timestamp),
+        1);
+    assert_memory_equal(&rsp[0], &req, sizeof(req));
+
+    /* A peer configured for the other ACF layout must reject this frame. */
+    assert_int_equal(
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq,
+                    &received_timestamp),
+        -1);
+
+    const uint64_t expected_tscf_timestamp = 0x123456789ABCDEF0ULL;
+    len = i2c_to_avtp(
+        pdu, sizeof(pdu), 1, AVTP_FORMAT_TSCF, I2C1722_ACF_BRIEF,
+        AVTPDU_VERSION_1, I2C1722_CONTROLLER_STREAM_ID, 9,
+        expected_tscf_timestamp, &req, 1);
+    assert_true(len > 0);
+    assert_int_equal(
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_TSCF, I2C1722_ACF_BRIEF,
+                    I2C1722_CONTROLLER_STREAM_ID, rsp, MAX_MSGS, &seq,
+                    &received_timestamp),
+        1);
+    assert_int_equal(seq, 9);
+    assert_int_equal(received_timestamp, expected_tscf_timestamp);
+    assert_memory_equal(&rsp[0], &req, sizeof(req));
+
+    req.message_timestamp = 1;
+    assert_int_equal(
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_BRIEF,
+                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0,
+                    &req, 1),
+        -1);
+}
+
+static void i2c1722_controller_uses_selected_acf_format(void **state)
+{
+    (void)state;
+    const i2c1722_acf_format_t formats[] = {
+        I2C1722_ACF_FULL,
+        I2C1722_ACF_BRIEF
+    };
+    const uint8_t value = 0x42;
+
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        fake_link_t fake;
+        memset(&fake, 0, sizeof(fake));
+        fake.acf_format = formats[i];
+
+        struct i2c1722_link link;
+        memset(&link, 0, sizeof(link));
+        link.send = fake_link_send;
+        link.recv = fake_link_recv;
+        link.ctx = &fake;
+        link.use_udp = 1;
+        link.format = AVTP_FORMAT_NTSCF;
+        link.acf_format = formats[i];
+        link.avtp_version = AVTPDU_VERSION_0;
+        link.get_timestamp = fake_link_timestamp;
+
+        assert_int_equal(i2c1722_write(&link, 0, 0x50, &value, 1), 0);
+        assert_int_equal(fake.sends, 1);
+        assert_true(fake.response_length > 0);
+    }
 }
 
 /*
@@ -120,8 +275,8 @@ static void i2c1722_wire_format(void **state)
 static void i2c1722_round_trip(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req[3];
-    Avtp_I2C_t rsp[MAX_MSGS];
+    i2c1722_message_t req[3];
+    i2c1722_message_t rsp[MAX_MSGS];
     uint32_t seq = 0;
     uint64_t received_timestamp = 0;
 
@@ -132,6 +287,7 @@ static void i2c1722_round_trip(void **state)
     for (int use_udp = 0; use_udp <= 1; use_udp++) {
         int len = i2c_to_avtp(pdu, sizeof(pdu), use_udp,
             AVTP_FORMAT_NTSCF,
+            I2C1722_ACF_FULL,
             AVTPDU_VERSION_0,
             I2C1722_CONTROLLER_STREAM_ID,
             42,
@@ -141,6 +297,7 @@ static void i2c1722_round_trip(void **state)
         assert_int_equal(avtp_to_i2c(
             pdu, (size_t)len, use_udp,
             AVTP_FORMAT_NTSCF,
+            I2C1722_ACF_FULL,
             I2C1722_CONTROLLER_STREAM_ID,
             rsp, MAX_MSGS, &seq, &received_timestamp), 3);
         assert_int_equal(seq, 42);
@@ -161,21 +318,25 @@ static void i2c1722_round_trip(void **state)
 static void i2c1722_round_trip_v1(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req;
-    Avtp_I2C_t rsp[MAX_MSGS];
+    i2c1722_message_t req;
+    i2c1722_message_t rsp[MAX_MSGS];
     uint32_t seq = 0;
     uint64_t received_timestamp = 0;
 
     create_msg(&req, AVTP_I2C_CODE_CR7, 9, 0);
+    req.mtv = true;
+    req.message_timestamp = 0x0123456789ABCDEFULL;
 
     int len =
-        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_1, I2C1722_TARGET_STREAM_ID, 7, 0, &req, 1);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    AVTPDU_VERSION_1, I2C1722_TARGET_STREAM_ID, 7, 0, &req, 1);
     assert_int_equal(len, AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V1 + AVTP_I2C_HEADER_LEN);
 
     assert_int_equal(
         avtp_to_i2c(
             pdu, (size_t)len, 1,
             AVTP_FORMAT_NTSCF,
+            I2C1722_ACF_FULL,
             I2C1722_TARGET_STREAM_ID,
             rsp, MAX_MSGS, &seq, &received_timestamp), 1);
     assert_int_equal(seq, 7);
@@ -194,7 +355,7 @@ static void i2c1722_round_trip_v1(void **state)
 static void i2c1722_pack_invalid(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req[2];
+    i2c1722_message_t req[2];
 
     create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     create_msg(&req[1], AVTP_I2C_CODE_CR4, 2, 0);
@@ -202,17 +363,17 @@ static void i2c1722_pack_invalid(void **state)
     /* Missing buffers and zero messages must be rejected. */
     assert_int_equal(
         i2c_to_avtp(NULL, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
-                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    I2C1722_ACF_FULL, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
                     0, 0, req, 2), -1);
 
     assert_int_equal(
         i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
-                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    I2C1722_ACF_FULL, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
                     0, 0, NULL, 2), -1);
 
     assert_int_equal(
         i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF,
-                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+                    I2C1722_ACF_FULL, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
                     0, 0, req, 0), -1);
 
     /* A buffer one byte too small must fail; an exact-fit buffer must work. */
@@ -223,12 +384,12 @@ static void i2c1722_pack_invalid(void **state)
 
     int exact_len = i2c_to_avtp(
         pdu, needed, 1, AVTP_FORMAT_NTSCF,
-        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+        I2C1722_ACF_FULL, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
         0, 0, req, 2);
 
     int short_len = i2c_to_avtp(
         pdu, needed - 1, 1, AVTP_FORMAT_NTSCF,
-        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
+        I2C1722_ACF_FULL, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID,
         0, 0, req, 2);
 
     assert_int_equal(exact_len, (int)needed);
@@ -246,36 +407,42 @@ static void i2c1722_pack_invalid(void **state)
 static void i2c1722_unpack_invalid(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req[2];
-    Avtp_I2C_t rsp[MAX_MSGS];
+    i2c1722_message_t req[2];
+    i2c1722_message_t rsp[MAX_MSGS];
     uint32_t seq;
     uint64_t received_timestamp = 0;
 
     create_msg(&req[0], AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
     create_msg(&req[1], AVTP_I2C_CODE_CR4, 2, 0);
     int len =
-        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, req, 2);
+        i2c_to_avtp(pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, req, 2);
     assert_true(len > 0);
 
     /* A frame from a different Stream ID must be rejected. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
 
     /* A truncated frame must be rejected. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len - 1, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp),
+        avtp_to_i2c(pdu, (size_t)len - 1, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp),
         -1);
 
     /* The output array is too small for the two decoded messages. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, 1, &seq, &received_timestamp),
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, rsp, 1, &seq, &received_timestamp),
         -1);
 
     /* Required output pointers must not be NULL. */
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, NULL, MAX_MSGS, &seq, &received_timestamp), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, NULL, MAX_MSGS, &seq, &received_timestamp), -1);
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, NULL, &received_timestamp), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, NULL, &received_timestamp), -1);
 }
 
 /*
@@ -289,19 +456,21 @@ static void i2c1722_unpack_invalid(void **state)
 static void i2c1722_unpack_other_acf_type(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req;
-    Avtp_I2C_t rsp[MAX_MSGS];
+    i2c1722_message_t req;
+    i2c1722_message_t rsp[MAX_MSGS];
     uint32_t seq;
     uint64_t received_timestamp = 0;
 
     create_msg(&req, AVTP_I2C_CODE_CR1, 1, 0x50 << 1);
-    Avtp_AcfCommon_SetAcfMsgType((Avtp_AcfCommon_t *)&req, AVTP_ACF_TYPE_CAN);
-
     int len = i2c_to_avtp(
-        pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, &req, 1);
+        pdu, sizeof(pdu), 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+        AVTPDU_VERSION_0, I2C1722_CONTROLLER_STREAM_ID, 0, 0, &req, 1);
     assert_true(len > 0);
+    uint8_t *acf = pdu + AVTP_UDP_HEADER_LEN + AVTP_NTSCF_HEADER_LEN_V0;
+    Avtp_AcfCommon_SetAcfMsgType((Avtp_AcfCommon_t *)acf, AVTP_ACF_TYPE_CAN);
     assert_int_equal(
-        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
+        avtp_to_i2c(pdu, (size_t)len, 1, AVTP_FORMAT_NTSCF, I2C1722_ACF_FULL,
+                    I2C1722_TARGET_STREAM_ID, rsp, MAX_MSGS, &seq, &received_timestamp), -1);
 }
 
 /*
@@ -315,8 +484,8 @@ static void i2c1722_unpack_other_acf_type(void **state)
 static void i2c1722_round_trip_tscf_v1(void **state)
 {
     uint8_t pdu[I2C1722_MAX_PDU_SIZE(MAX_MSGS)];
-    Avtp_I2C_t req[2];
-    Avtp_I2C_t rsp[MAX_MSGS];
+    i2c1722_message_t req[2];
+    i2c1722_message_t rsp[MAX_MSGS];
     uint64_t received_timestamp = 0;
 
     const uint32_t expected_seq = 42;
@@ -328,6 +497,7 @@ static void i2c1722_round_trip_tscf_v1(void **state)
     int len = i2c_to_avtp(
         pdu, sizeof(pdu), 1,
         AVTP_FORMAT_TSCF,
+        I2C1722_ACF_FULL,
         AVTPDU_VERSION_1,
         I2C1722_CONTROLLER_STREAM_ID,
         expected_seq,
@@ -341,6 +511,7 @@ static void i2c1722_round_trip_tscf_v1(void **state)
     int count = avtp_to_i2c(
         pdu, (size_t)len, 1,
         AVTP_FORMAT_TSCF,
+        I2C1722_ACF_FULL,
         I2C1722_CONTROLLER_STREAM_ID,
         rsp, MAX_MSGS, &seq, &received_timestamp);
 
@@ -348,8 +519,8 @@ static void i2c1722_round_trip_tscf_v1(void **state)
     assert_int_equal(seq, expected_seq);
     assert_int_equal(received_timestamp, expected_timestamp);
 
-    assert_memory_equal(&rsp[0], &req[0], sizeof(Avtp_I2C_t));
-    assert_memory_equal(&rsp[1], &req[1], sizeof(Avtp_I2C_t));
+    assert_memory_equal(&rsp[0], &req[0], sizeof(i2c1722_message_t));
+    assert_memory_equal(&rsp[1], &req[1], sizeof(i2c1722_message_t));
 }
 
 int main(void)
@@ -357,6 +528,8 @@ int main(void)
     const struct CMUnitTest tests[] = {
         /* Valid NTSCF wire-format and round-trip tests. */
         cmocka_unit_test(i2c1722_wire_format),
+        cmocka_unit_test(i2c1722_brief_wire_format),
+        cmocka_unit_test(i2c1722_controller_uses_selected_acf_format),
         cmocka_unit_test(i2c1722_round_trip),
         cmocka_unit_test(i2c1722_round_trip_v1),
 

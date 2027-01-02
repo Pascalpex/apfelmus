@@ -33,13 +33,13 @@
 #include <stddef.h>
 #include <zephyr/device.h>
 
-#include <avtp/acf/I2C.h>
+#include "i2c1722.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 /**
- * Executes a list of ACF_I2C requests on the I2C bus (device independent).
+ * Executes format-neutral I2C requests on the I2C bus (device independent).
  * The bus ID is copied into the responses; everything runs on i2c_dev (bus ID 0).
  * Errors are answered with TR1 and an exception code (IEEE 1722-2025, Table 29,
  * plus I2C1722_EXC_* from i2c1722.h) and abort the transaction.
@@ -51,8 +51,8 @@ extern "C" {
  */
 size_t i2c_listener_execute(
     const struct device *i2c_dev,
-    const Avtp_I2C_t *requests,
-    Avtp_I2C_t *responses,
+    const i2c1722_message_t *requests,
+    i2c1722_message_t *responses,
     size_t num_requests
 );
 
